@@ -42,7 +42,7 @@ export const states = {
   loadingForYou: (v) => { v.r = make(); v.tab = "foryou"; v.inboxAt = Infinity; },
   loadingFacts: (v) => { v.r = make({ prs: [], trees: worktrees(porcelain), facts: [], daft: undefined, closedListed: false, showClosed: true }); },
   loadingProjects: (v) => { v.r = v.natural = null; },
-  allProjects: (v) => { v.r = v.natural = make(); v.all = true; v.trail = { past: [v.here()], future: [v.here()] }; v.projects = [{ name: "app", path: "/code/app", worktrees: 4 }]; },
+  allProjects: (v) => { v.r = v.natural = make(); v.all = true; v.trail = { past: [v.here()], future: [v.here()] }; v.projects = [{ name: "app", path: "/code/app", worktrees: 4, origin: { prs: 3, branches: 101 } }, { name: "gone", path: "/code/gone", worktrees: 1, origin: {} }, { name: "local", path: "/code/local", worktrees: 12, origin: null }]; },
   picker: (v) => { v.r = v.natural = null; v.projects = [{ name: "app", path: "/code/app", worktrees: 4 }, { name: "site", path: "/code/site", worktrees: 1 }]; },
   noProjects: (v) => { v.r = null; v.projects = []; },
   reading: (v) => { v.r = make(); v.trail.past = [v.here()]; v.open = { kind: "prs", number: 7, item: login }; },
@@ -56,5 +56,6 @@ export const states = {
   readOnly: (v) => { v.r = make({ repo: { ...repo, viewerPermission: "READ" } }); read(v, login); },
   elsewhere: (v) => { v.r = make(); read(v, login); v.open.repo = "me/other"; },
   issue: (v) => { v.r = make(); v.open = { kind: "issues", number: 3, item: issue }; v.detail = { ...issue, body: "", checks: [], comments: [] }; },
+  countsMenu: (v) => { v.menu = true; data.props = { role: "counts" }; },
   menu: (v) => { v.menu = true; data.props = { role: "menu", url: login.url }; },
 };

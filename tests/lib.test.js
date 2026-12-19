@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step } from "../mods/origin/lib.js";
+import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled } from "../mods/origin/lib.js";
 
 const run = (name, conclusion, startedAt = "2026-01-01T00:00:00Z", status = "COMPLETED") => ({ __typename: "CheckRun", name, conclusion, startedAt, status });
 
@@ -112,4 +112,23 @@ test("back and forward retrace the same places", () => {
   assert.equal(step(trail, "projects", "future"), "list");
   visit(trail, "list"); // now in #8: #7 is no longer ahead
   assert.deepEqual(trail, { past: ["projects", "list"], future: [] });
+});
+
+test("a remote's address names its repository on GitHub, or none", () => {
+  for (const url of ["git@github.com:me/app.git", "https://github.com/me/app", "https://token@github.com/me/app.git/", "ssh://git@github.com:22/me/app", "ssh://git@ssh.github.com:443/me/app.git"])
+    assert.deepEqual(githubRepo(url), { owner: "me", name: "app" }, url);
+  assert.deepEqual(githubRepo("git@github.com:me/site.github.io.git"), { owner: "me", name: "site.github.io" });
+  for (const url of ["", "git@gitlab.com:me/app.git", "https://notgithub.com/me/app", "/code/app", 'git@github.com:me/a"b']) assert.equal(githubRepo(url), null, url);
+});
+
+test("one question counts for every project, and one without an answer doesn't cost the rest", () => {
+  const repos = [{ owner: "me", name: "app" }, null, { owner: "me", name: "gone" }, { owner: "me", name: "empty" }];
+  assert.deepEqual(countsQuery(repos).match(/r\d+:repository\(owner:"me",name:"\w+"\)/g), ['r0:repository(owner:"me",name:"app")', 'r2:repository(owner:"me",name:"gone")', 'r3:repository(owner:"me",name:"empty")']);
+  const data = { r0: { pullRequests: { totalCount: 3 }, refs: { totalCount: 8 } }, r2: null, r3: { pullRequests: { totalCount: 0 }, refs: null } };
+  assert.deepEqual(countsFrom(repos, data), [{ prs: 3, branches: 8 }, null, {}, { prs: 0, branches: 0 }]);
+});
+
+test("a number is switched off and on again, and the others stay as they are", () => {
+  assert.deepEqual(toggled([], "branches"), ["branches"]);
+  assert.deepEqual(toggled(["prs", "branches"], "branches"), ["prs"]);
 });

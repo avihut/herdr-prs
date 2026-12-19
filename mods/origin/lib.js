@@ -110,3 +110,23 @@ export function step(trail, from, to) {
   if (view) trail[to === "past" ? "future" : "past"].push(from);
   return view;
 }
+
+// ---- what each project has on GitHub
+
+export const toggled = (list, id) => (list.includes(id) ? list.filter((other) => other !== id) : [...list, id]);
+
+// The repository a remote's address names. null: it isn't on GitHub.
+export function githubRepo(url) {
+  const [, owner, name] = /(?:^|[@/.])github\.com(?::\d+)?[/:]+([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url) ?? [];
+  return owner ? { owner, name } : null;
+}
+
+// One question for all of them, which costs GitHub no more than one for each.
+// shortcut: not split up, do that when someone has hundreds of projects.
+export const countsQuery = (repos) => `{${repos.map((r, i) => (r ? `r${i}:repository(owner:"${r.owner}",name:"${r.name}"){pullRequests(states:OPEN){totalCount} refs(refPrefix:"refs/heads/"){totalCount}}` : "")).filter(Boolean).join(" ")}}`;
+
+// Per project: null without a GitHub remote, {} when GitHub has no answer for it.
+export const countsFrom = (repos, data) => repos.map((r, i) => {
+  const found = data?.[`r${i}`];
+  return r && (found ? { prs: found.pullRequests.totalCount, branches: found.refs?.totalCount ?? 0 } : {});
+});

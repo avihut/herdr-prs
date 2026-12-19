@@ -2,12 +2,13 @@
 // checks and worktrees, its issues, your other projects, and what waits for you on GitHub.
 // Every worktree of a repository shows the same list, and so does its bare root.
 // Reads with `gh`, `git` and `daft`; the only writes are the ones `confirmView` asks about.
-// Role "menu" (props { role: "menu", url }) is a row's right-click menu.
+// Role "menu" (props { role: "menu", url }) is a row's right-click menu, role "counts" the one that picks
+// which numbers a project shows.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "gpui-base";
 import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, home, openOverlay, closeOverlay } from "herdr";
-import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step } from "./lib.js";
+import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled } from "./lib.js";
 
 const MOD = "origin", WIDTH = 496;
 const LIMIT = 50; // rows asked of each list
@@ -26,6 +27,14 @@ const CLAIM = ["review", "mentions", "mine", "assigned"]; // an item in several 
 const QUERY = `query(${GROUPS.map(([id]) => `$${id}:String!`).join(",")}){${GROUPS.map(([id]) => `${id}:search(query:$${id},type:ISSUE,first:${LIMIT}){nodes{...I}}`).join(" ")}}
 fragment I on Node{__typename ... on Issue{number title url state updatedAt author{login} repository{nameWithOwner} labels(first:5){nodes{name color}}}
 ... on PullRequest{number title url state updatedAt isDraft reviewDecision author{login} repository{nameWithOwner} labels(first:5){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}`;
+
+// The numbers beside a project: id, icon, name in the menu, and what one says when pointed at.
+const COUNTS = [
+  ["prs", "pr", "Open pull requests", (n) => plural(n, "open pull request")],
+  ["branches", "branch", "Branches on origin", (n) => `${n} ${n === 1 ? "branch" : "branches"} on origin`],
+  ["worktrees", "worktree", "Local worktrees", (n) => plural(n, "local worktree")],
+];
+const hidden = () => shared("origin.hidden") ?? []; // the ones switched off
 
 // A space's avatar color by its stored name, as the sidebars that draw avatars have it.
 const AVATAR = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -48,7 +57,7 @@ function explain(e) {
 export default class Origin extends View {
   init(_props, cx) {
     const start = props() ?? {};
-    this.menu = start.role === "menu";
+    this.menu = Boolean(start.role);
     if (this.menu) { this.at = 0; this.handle = cx.focus_handle(); this.handle.focus(); return; }
     this.tab = NAMES[localStorage.getItem("tab")] ? localStorage.getItem("tab") : "prs";
     this.pins = JSON.parse(localStorage.getItem("pins") ?? "{}"); // space -> the repository picked for it
@@ -187,9 +196,24 @@ export default class Origin extends View {
     cx.spawn(async (cx) => {
       let found = null;
       try { found = JSON.parse(await this.call(on, "daft", ["repo", "list", "--format", "json"])).filter((p) => !p.removed_at && p.worktrees); } catch {} // no worktrees: it's gone from the disk
-      if (this.projectsOn === on) this.projects = found ?? this.projects ?? [];
+      if (this.projectsOn !== on) return;
+      const before = new Map(this.projects?.map((p) => [p.path, p.origin]));
+      const projects = this.projects = (found ?? this.projects ?? []).map((p) => ({ ...p, origin: before.get(p.path) })); // undefined: on its way
+      cx.notify();
+      const origins = await this.origins(on, projects).catch(() => []);
+      projects.forEach((p, i) => { p.origin = origins[i] === undefined ? p.origin ?? {} : origins[i]; });
       cx.notify();
     });
+  }
+
+  // daft doesn't know every project's remote, so git says where each one's origin is.
+  async origins(on, projects) {
+    const urls = await this.call(on, "sh", ["-c", 'for p; do git -C "$p" remote get-url origin 2>/dev/null || echo; done', "sh", ...projects.map((p) => p.path)]);
+    const repos = urls.split("\n").slice(0, projects.length).map(githubRepo);
+    if (!repos.some(Boolean)) return repos;
+    // Not call(): gh fails when one repository is gone, and still prints the others.
+    const { stdout } = await exec("gh", ["api", "graphql", "-f", `query=${countsQuery(repos)}`], { on, timeout: TIMEOUT });
+    return countsFrom(repos, JSON.parse(stdout).data);
   }
 
   loadInbox(cx) {
@@ -571,9 +595,25 @@ export default class Origin extends View {
 
   message(m, t) { return v_flex().p(8).gap(4).child(div().font_semibold().child(m.title)).child(div().text_size(12).text_color(t.muted).child(m.body ?? "")); }
 
+  // The numbers to show, each with room for its longest, so they can be read down the list.
+  columns() {
+    return COUNTS.filter(([id]) => !hidden().includes(id)).map(([id, glyph, , says]) => {
+      const of = (p) => (id === "worktrees" ? p.worktrees : p.origin?.[id]);
+      return { id, glyph, says, of, room: 7.5 * (this.projects ?? []).reduce((most, p) => Math.max(most, String(of(p) ?? (p.origin === undefined ? "00" : "")).length), 1) };
+    });
+  }
+  counts(p, columns, t) {
+    return columns.map(({ id, glyph, says, of, room }) => {
+      const n = of(p), color = n ? t.muted : `${t.muted}80`;
+      const words = n !== undefined ? says(n) : p.origin === undefined ? "Loading" : p.origin ? "GitHub gave no answer" : "Not on GitHub";
+      return h_flex().id(`${id}-${p.path}`).w(18 + room).flex_none().gap(5).items_center().tooltip(words).accessibility_label(words).child(icon(glyph, 12, color))
+        .child(n === undefined && p.origin === undefined ? this.bar(room, t, 8) : div().text_size(12).text_color(id === "prs" && n ? t.foreground : color).child(String(n ?? "–")));
+    });
+  }
+
   // A space whose terminals aren't in a repository: pick the one it is for.
   picker(t) {
-    const all = this.matching(), cwd = this.last?.cwd?.replace(home(), "~");
+    const all = this.matching(), columns = this.columns(), cwd = this.last?.cwd?.replace(home(), "~");
     if (this.projects && !this.projects.length) return this.message({ title: "Not in a repository", body: "Focus a terminal inside a repository to see its pull requests." }, t).p(16);
     return v_flex().id("origin-picker").flex_1().min_h(0).on_key_down((e, cx) => {
       if (!all.length || (e.key !== "down" && e.key !== "up")) return;
@@ -582,12 +622,13 @@ export default class Origin extends View {
       .when(this.natural !== null, (e) => e.child(div().h(12).flex_none()))
       .when(this.natural === null, (e) => e.child(v_flex().px(16).pt(16).pb(12).gap(5).child(div().text_size(15).font_semibold().child("Which project is this space for?"))
         .child(div().text_color(t.muted).child(`${cwd ? `Its terminals are in ${cwd}, which isn't a repository. ` : ""}Pick one and this space will remember it.`))))
-      .child(h_flex().id("origin-find").mx(14).mb(8).h(34).px(11).gap(9).flex_none().items_center().rounded(8).border_1().border_color(t.border).cursor_text().on_mouse_down("left", () => this.query.focus())
+      .child(h_flex().flex_none().pl(14).pr(8).mb(8).gap(4).items_center().child(h_flex().id("origin-find").flex_1().min_w(0).h(34).px(11).gap(9).items_center().rounded(8).border_1().border_color(t.border).cursor_text().on_mouse_down("left", () => this.query.focus())
         .child(icon("search", 14, t.muted)).child(div().flex_1().min_w(0).child(Input.new(this.query).h_full().text_color(t.foreground))))
+        .child(this.iconButton("counts", "sliders", "Choose the counts", t, () => openOverlay({ mod: MOD, kind: "popup", at: "pointer", width: 210, height: 10 + 31 * COUNTS.length, props: { role: "counts" } }))))
       .child(v_flex().id("origin-projects").flex_1().min_h(0).overflow_y_scrollbar().px(8).gap(1)
         .children(all.map((p, i) => h_flex().id(`project-${p.path}`).h(36).px(10).gap(10).flex_none().items_center().rounded(7).cursor_pointer().when(i === this.at, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => this.choose(p, cx)).child(icon("repo", 14, t.muted)).child(div().flex_1().min_w(0).truncate().font_medium().child(p.name)).child(div().flex_none().text_size(12).text_color(t.muted).child(plural(p.worktrees, "worktree")))))
-        .when(!this.projects, (e) => e.child(v_flex().id("waiting").accessibility_label("Loading projects").children([120, 90, 160, 70, 130, 100, 150, 80].map((width) => h_flex().h(36).px(10).gap(10).items_center().child(this.bar(14, t, 14).flex_none()).child(this.bar(width, t)).child(div().flex_1()).child(this.bar(64, t, 8))))))
+          .on_click((_e, cx) => this.choose(p, cx)).child(icon("repo", 14, t.muted)).child(div().flex_1().min_w(0).truncate().font_medium().child(p.name)).child(h_flex().flex_none().gap(14).children(this.counts(p, columns, t)))))
+        .when(!this.projects, (e) => e.child(v_flex().id("waiting").accessibility_label("Loading projects").children([120, 90, 160, 70, 130, 100, 150, 80].map((width) => h_flex().h(36).px(10).gap(10).items_center().child(this.bar(14, t, 14).flex_none()).child(this.bar(width, t)).child(div().flex_1()).children(columns.map(() => this.bar(26, t, 8).flex_none()))))))
         .when(Boolean(this.projects) && !all.length, (e) => e.child(div().p(8).text_color(t.muted).child("No project by that name"))));
   }
 
@@ -598,19 +639,20 @@ export default class Origin extends View {
 
   // An item acts before the popup closes, since a popup's tasks end when it does.
   menuView() {
-    const t = theme(), { url, overlay } = props();
-    const items = [["Open on GitHub", "external", (cx) => cx.open_url(url)], ["Copy link", "link", (cx) => cx.write_to_clipboard(url)]];
-    const choose = (i, cx) => { if (url) items[i][2](cx); closeOverlay(overlay); };
+    const t = theme(), { role, url, overlay } = props(), off = hidden(), picking = role === "counts";
+    const items = picking ? COUNTS.map(([id, glyph, label]) => [label, glyph, () => setShared("origin.hidden", toggled(off, id)), !off.includes(id)]) : [["Open on GitHub", "external", (cx) => cx.open_url(url)], ["Copy link", "link", (cx) => cx.write_to_clipboard(url)]];
+    const choose = (i, cx) => { if (url || picking) items[i][2](cx); if (!picking) closeOverlay(overlay); }; // several can be switched in one go
     return v_flex().id("origin-menu").track_focus(this.handle).w_full().p(5).bg(t.popover).text_size(12.8)
       .on_key_down((e, cx) => {
-        if (e.key === "down" || e.key === "up") this.at = 1 - this.at;
-        else if (e.key === "enter") choose(this.at, cx);
+        if (e.key === "down" || e.key === "up") this.at = (this.at + (e.key === "down" ? 1 : items.length - 1)) % items.length;
+        else if (e.key === "enter" || (picking && e.key === "space")) choose(this.at, cx);
         else if (e.key === "escape") closeOverlay(overlay);
         else return;
         cx.stop_propagation(); cx.notify();
       })
-      .children(items.map(([label, name], i) => h_flex().id(`menu-${i}`).h(31).px(8).gap(9).items_center().rounded(7).cursor_pointer().text_color(t.foreground)
-        .when(i === this.at, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => choose(i, cx)).child(icon(name, 14, t.muted)).child(label)));
+      .children(items.map(([label, name, , on], i) => h_flex().id(`menu-${i}`).h(31).px(8).gap(9).items_center().rounded(7).cursor_pointer().text_color(t.foreground)
+        .when(i === this.at, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => choose(i, cx)).accessibility_label(picking ? `${label}, ${on ? "shown" : "hidden"}` : label)
+        .child(icon(name, 14, t.muted)).child(div().flex_1().child(label)).when(Boolean(on), (e) => e.child(icon("check", 14, t.foreground)))));
   }
 
   header(t) {

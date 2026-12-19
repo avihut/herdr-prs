@@ -18,7 +18,9 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
    - **Closed and merged**, folded.
 4. **One pull request.** Its number in the header, with copy link. The title at 17px, its state, author, files and lines, then a card with three parts: the branch and its base, the worktree, and the checks. Below it the description and the conversation as Markdown. A bar at the bottom says whether it can be merged and has the button.
 5. **A confirmation** takes the bar's place, on `surface`: the question, two checkboxes, and two buttons.
-6. **A space that isn't in a repository** gets "Which project is this space for?" with a filter and the projects daft knows, each with a repository icon.
+6. **A space that isn't in a repository** gets "Which project is this space for?" with a filter and the projects daft knows, each with a repository icon. The same list is behind the owner's name.
+   - A row is one 36px line. At its right, up to three numbers with a 12px icon each and no words: open pull requests, branches on origin, local worktrees. Pointing at one says what it is. Each has a column as wide as its longest number. They are in `muted`, pull requests there are in `foreground`, and a zero is at half strength. A dash stands where GitHub has no answer.
+   - A 26px button beside the filter opens a menu that switches each number on or off. It stays open, and names the icons.
 7. **Loading.** Bars of `foreground` at 15% stand where the text will be, and pulse: rows for a list, pills for the counts, a card and lines for a pull request, one bar for the facts daft still owes a worktree. "None" shows only once a list has arrived.
 
 ## How it behaves
@@ -35,7 +37,7 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 
 ## Built from
 
-- `mods/origin` is the pane. `lib.js` holds the decisions and imports nothing, so Node can test it. Role `menu` (`props { role: "menu", url }`) is the right-click menu.
+- `mods/origin` is the pane. `lib.js` holds the decisions and imports nothing, so Node can test it. Role `menu` (`props { role: "menu", url }`) is the right-click menu, role `counts` the one for the numbers. `shared("origin.hidden")` lists the numbers switched off: `prs`, `branches`, `worktrees`.
 - `mods/origin-toggle` draws nothing. It opens or closes the pane, then closes itself. `mod.open` runs it, so a key, a button and the palette share one action.
 - From `herdr`: `spaces`, `panes`, `focused`, `exec`, `run`, `theme`, `settings`, `props`, `shared`, `setShared`, `home`, `openOverlay`, `closeOverlay`. Commands: `pane.split`, `pane.close`, `pane.resize`, `space.new`, `space.select`, `mod.open`.
 - Programs: `git`, `gh`, and `daft` if it's there, on the space's machine. "For you" always asks this computer's `gh`.
@@ -43,6 +45,8 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 
 ## Watch out
 
+- Ask GitHub about all the projects in one GraphQL query, with an alias for each. It costs one point. `gh` exits with 1 when one of them is gone, but still prints the rest.
+- `daft repo list` has no remote for some projects. `git remote get-url origin` knows them all, and expands `insteadOf` shorthands.
 - The repository is git's common directory (`git rev-parse --git-common-dir`). `--show-toplevel` fails in a bare root.
 - Give `gh` the repository with `-R` for everything after the first call. Without it, `gh pr merge --delete-branch` tries to switch the local branch, which can't work in a worktree.
 - With a merge queue, `gh pr merge` succeeds before anything is merged. Ask for the state before removing a worktree.

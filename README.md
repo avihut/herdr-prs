@@ -9,7 +9,7 @@ A [Herdr](https://herdr.dev) pane for what's on GitHub beside what's in your ter
 - **Open in a worktree** checks a pull request out with `daft go pr:<number>`, which runs the repository's setup hooks if you've trusted them, then opens a space there. It works for pull requests from forks.
 - **Merge, change the base, mark as ready.** Each one asks first. After a merge it can also remove the worktree and delete the branch.
 - **Issues** of the repository, and **For you**: what waits for you across GitHub.
-- **All your projects** are one click on the owner's name away. Back and forward retrace where you've been in the pane, with the arrows or the mouse's side buttons.
+- **All your projects** are one click on the owner's name away, each with its open pull requests, its branches on origin and its local worktrees. The button beside the filter picks which of these numbers show. The list is what daft knows on that machine, so a repository you haven't cloned isn't in it. Back and forward retrace where you've been in the pane, with the arrows or the mouse's side buttons.
 - A space that isn't in a repository asks which project it's for, and remembers.
 
 ## Install
@@ -41,7 +41,7 @@ It has no server and keeps no token. It runs these programs on the machine the s
 
 | | When | Commands |
 | --- | --- | --- |
-| Reads | while the pane is on screen | `gh repo view`, `gh pr list`, `gh issue list`, `gh pr view`, `gh issue view`, `gh api graphql`, `gh api notifications`, `git rev-parse`, `git worktree list`, `daft list`, `daft repo list` |
+| Reads | while the pane is on screen | `gh repo view`, `gh pr list`, `gh issue list`, `gh pr view`, `gh issue view`, `gh api graphql`, `gh api notifications`, `git rev-parse`, `git remote get-url`, `git worktree list`, `daft list`, `daft repo list` |
 | Opens a worktree | when you click **Open in a worktree** | `daft go pr:<number>` |
 | Writes | only after you confirm | `gh pr merge`, `gh pr edit --base`, `gh pr ready`, `daft remove --local` |
 
