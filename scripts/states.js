@@ -1,0 +1,52 @@
+// Made-up data for scripts/check.js: each state of the pane, by name.
+import { checks, worktrees } from "./lib.js";
+
+const pane = (id, cwd) => ({ pane: `p${id}`, terminal: `t${id}`, tab: `tab${id}`, cwd });
+const space = (id, name, status, active = false) => ({ id: `s${id}`, name, machine: null, folder: "/code", status, active, tabs: [{ id: `tab${id}` }] });
+export const data = {
+  spaces: [space(1, "app", "idle", true), space(2, "login: builder", "working"), space(3, "login: reviewer", "done"), space(4, "search", null)],
+  panes: [pane(1, "/code/app/feat/login"), pane(2, "/code/app/feat/login"), pane(3, "/code/app/feat/login"), pane(4, "/code/app/feat/search")],
+  focused: { space: "s1", tab: "tab1", pane: "p1", terminal: "t1", cwd: null },
+};
+
+const run = (name, conclusion, status = "COMPLETED") => ({ __typename: "CheckRun", name, conclusion, status, detailsUrl: "https://github.com/me/app/runs/1", startedAt: "2026-01-01T00:00:00Z", completedAt: "2026-01-01T00:02:38Z" });
+const pr = (number, title, headRefName, more = {}, rollup = [run("build", "SUCCESS"), run("docs", "SKIPPED")]) => ({
+  number, title, headRefName, headRefOid: "abc", baseRefName: "main", author: { login: "app/robot" }, state: "OPEN", isDraft: false, isCrossRepository: false, url: `https://github.com/me/app/pull/${number}`,
+  updatedAt: "2026-01-01T00:00:00Z", additions: 10, deletions: 2, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", checks: checks(rollup), ...more,
+});
+const login = pr(7, "Say why a sign-in failed, with a title long enough to need a second line in the pane", "feat/login");
+const failing = pr(8, "Update the parser", "deps/parser", { mergeStateStatus: "BLOCKED" }, [run("lint", "FAILURE"), run("build", "", "IN_PROGRESS"), run("test", "SUCCESS")]);
+const draft = pr(9, "Try another layout", "feat/layout", { isDraft: true, baseRefName: "feat/login", reviewDecision: "CHANGES_REQUESTED", isCrossRepository: true }, []);
+const issue = { number: 3, title: "The list is empty", author: null, state: "OPEN", labels: [{ name: "bug", color: "d73a4a" }, { name: "one" }, { name: "two" }], updatedAt: "2026-01-01T00:00:00Z", url: "https://github.com/me/app/issues/3" };
+const fact = (name, more) => ({ kind: "worktree", name, is_default_branch: name === "main", ahead: 2, behind: 1, staged: 0, unstaged: 0, untracked: 0, conflicted: 0, remote_ahead: 0, last_commit_age: "2w", ...more });
+const tree = (branch) => `worktree /code/app/${branch}\nHEAD 1\nbranch refs/heads/${branch}`;
+const porcelain = ["worktree /code/app\nbare", tree("main"), tree("feat/login"), tree("feat/search"), tree("old/idea"), "worktree /code/app/sandbox\nHEAD 1\ndetached"].join("\n\n");
+const facts = [fact("main"), fact("feat/login"), fact("feat/search", { unstaged: 13, remote_ahead: null, ahead: 0 }), fact("old/idea")];
+const repo = { nameWithOwner: "me/app", url: "https://github.com/me/app", defaultBranchRef: { name: "main" }, viewerPermission: "ADMIN", deleteBranchOnMerge: false, squashMergeAllowed: true, mergeCommitAllowed: true, rebaseMergeAllowed: true, issues: { totalCount: 101 } };
+const make = (more) => ({ folder: "/code/app", on: null, repo, prs: [login, failing, draft], closed: [], issues: [issue], trees: worktrees(porcelain, facts), facts, daft: true, expanded: new Set([8, 9]), all: new Set([8]), next: Infinity, slowAt: 0, treesNext: Infinity, ...more });
+const read = (v, item, more) => { v.open = { kind: "prs", number: item.number, item }; v.detail = { ...item, body: "## Why\n\nBecause.", createdAt: item.updatedAt, changedFiles: 3, labels: issue.labels, comments: [{ author: null, createdAt: item.updatedAt, body: "Nice" }], reviews: [{ author: { login: "ana" }, state: "APPROVED", submittedAt: item.updatedAt, body: "Good" }], ...more }; };
+
+export const states = {
+  loading: (v) => { v.r = undefined; },
+  first: (v) => { v.r = make({ repo: null, prs: [], issues: [], trees: [], facts: [] }); },
+  list: (v) => { v.r = make({ closed: [{ ...login, number: 2, state: "MERGED", mergedAt: login.updatedAt, headRefName: "old/idea" }], showClosed: true }); v.notes = { 8: "daft isn't installed here." }; },
+  noPrs: (v) => { v.r = make({ prs: [] }); },
+  noDaft: (v) => { v.r = make({ prs: [], trees: worktrees(porcelain), facts: [], daft: false }); },
+  notOnGitHub: (v) => { v.r = make({ repo: null, prs: [], issues: [], error: { title: "Not on GitHub", body: "No remote." } }); },
+  issues: (v) => { v.r = make(); v.tab = "issues"; },
+  forYou: (v) => { v.r = null; v.tab = "foryou"; v.inbox = { review: [{ ...login, kind: "prs", repo: "me/app", rollup: "fail" }], mentions: [{ ...issue, kind: "issues", repo: "me/other" }], mine: [], assigned: [] }; },
+  picker: (v) => { v.r = null; v.projects = [{ name: "app", path: "/code/app", worktrees: 4 }, { name: "site", path: "/code/site", worktrees: 1 }]; },
+  noProjects: (v) => { v.r = null; v.projects = []; },
+  reading: (v) => { v.r = make(); v.pinned = true; v.open = { kind: "prs", number: 7, item: login }; },
+  detail: (v) => { v.r = make(); v.more = true; read(v, login); },
+  working: (v) => { v.r = make(); v.busy = { number: 7, text: "Merging" }; read(v, login); },
+  merged: (v) => { v.r = make(); v.notes = { 7: "Merged, but its worktree stayed." }; read(v, login, { state: "MERGED" }); },
+  merge: (v) => { v.r = make(); read(v, login); v.confirm = v.askMerge(v.r, login, { id: "squash", label: "Squash and merge" }); },
+  mergeBlocked: (v) => { v.r = make({ repo: { ...repo, deleteBranchOnMerge: true } }); read(v, { ...failing, headRefName: "feat/search" }); v.confirm = v.askMerge(v.r, v.detail, { id: "squash", label: "Squash and merge" }); },
+  ready: (v) => { v.r = make(); read(v, draft); v.confirm = { kind: "ready" }; },
+  base: (v) => { v.r = make(); read(v, draft); v.confirm = { kind: "base", base: "main" }; },
+  readOnly: (v) => { v.r = make({ repo: { ...repo, viewerPermission: "READ" } }); read(v, login); },
+  elsewhere: (v) => { v.r = make(); read(v, login); v.open.repo = "me/other"; },
+  issue: (v) => { v.r = make(); v.open = { kind: "issues", number: 3, item: issue }; v.detail = { ...issue, body: "", checks: [], comments: [] }; },
+  menu: (v) => { v.menu = true; },
+};

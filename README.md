@@ -1,0 +1,66 @@
+# Pull requests for Herdr
+
+![The pane on a repository with a failing pull request](preview.png)
+
+A [Herdr](https://herdr.dev) pane with the pull requests of the repository you're working in, their checks, and the worktree each one is checked out in. It's built for [daft](https://github.com/avihut/daft), where a repository is a folder of worktrees: every worktree shows the same list, and so does the repository's root folder, which isn't a checkout itself.
+
+- **Pull requests.** The one for the worktree you're in comes first. Click one to see its checks, failures on top, each with its time and a link to its log. **Read** opens the description, reviews and comments.
+- **Worktrees without a PR**, with uncommitted files, commits ahead and behind, and the spaces open in each. Click a space's avatar to go there.
+- **Open in a worktree** checks a pull request out with `daft go pr:<number>`, so the repository's setup hooks run, then opens a space there. It works for pull requests from forks.
+- **Merge, change the base, mark as ready.** Each one asks first. After a merge it can also remove the worktree and delete the branch.
+- **Issues** of the repository, and **For you**: what waits for you across GitHub.
+- A space that isn't in a repository asks which project it's for, and remembers.
+
+## Install
+
+You need the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`. [daft](https://github.com/avihut/daft) is optional: without it the worktrees are listed by name only, and can't be made or removed from the pane.
+
+```sh
+git clone https://github.com/avihut/herdr-prs && cd herdr-prs
+for m in prs prs-toggle; do
+  mkdir -p ~/.config/herdr-app/mods/$m
+  cp mods/$m/mod.json ~/.config/herdr-app/mods/$m/
+  cp -R mods/$m/. ~/.config/herdr-app/mods/$m/
+done
+```
+
+`mod.json` goes first on purpose: without it Herdr would dock the mod into your layout.
+
+Then add the key to `~/.config/herdr-app/keys.json`, or run **Show or hide pull requests** from the command palette:
+
+```json
+{ "global": { "ctrl-shift-g": "mod.open:prs-toggle" } }
+```
+
+To remove it, delete the two folders and the key.
+
+## What it runs
+
+It has no server and keeps no token. It runs these programs on the machine the space is on:
+
+| | When | Commands |
+| --- | --- | --- |
+| Reads | while the pane is on screen | `gh repo view`, `gh pr list`, `gh issue list`, `gh pr view`, `gh issue view`, `gh api graphql`, `gh api notifications`, `git rev-parse`, `git worktree list`, `daft list`, `daft repo list` |
+| Opens a worktree | when you click **Open in a worktree** | `daft go pr:<number>` |
+| Writes | only after you confirm | `gh pr merge`, `gh pr edit --base`, `gh pr ready`, `daft remove --local` |
+
+- A merge is pinned to the commit you were shown. If someone pushed since, GitHub refuses it.
+- A worktree is removed only after GitHub reports the pull request as merged, and never with `--force`. One with uncommitted files or commits that aren't pushed stays.
+- **Create PR** opens GitHub's own form in the browser.
+
+Pull requests reload every minute, or every 15 seconds while checks run.
+
+## Work on it
+
+```sh
+daft clone https://github.com/avihut/herdr-prs && cd herdr-prs/master
+mise run test      # what it decides: merging, removing, matching worktrees
+mise run check     # loads it in Herdr and draws each of its states
+mise run install   # copies it into ~/.config/herdr-app/mods
+```
+
+[RECIPE.md](RECIPE.md) describes it well enough to build again from scratch.
+
+## Credits
+
+It combines two MIT-licensed mods: the reading view, issues and **For you** come from [GitHub](https://github.com/cris-achiardi/herdr-mods) by cris-achiardi, and the checks and merging from [Checks](https://github.com/ZachMoreno/herdr-checks) by Zachariah Moreno. Icons are from [Lucide](https://lucide.dev) (ISC, see `mods/prs/LICENSE-lucide.txt`).

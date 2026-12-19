@@ -1,0 +1,620 @@
+// The pull requests of the repository the focused terminal is in, with their
+// checks and their worktrees, beside its issues and what waits for you on GitHub.
+// Every worktree of a repository shows the same list, and so does its bare root.
+// Reads with `gh`, `git` and `daft`; the only writes are the ones `confirmView` asks about.
+// Role "menu" (props { role: "menu", url }) is a row's right-click menu.
+
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "gpui-base";
+import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, window, openOverlay, closeOverlay } from "herdr";
+import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut } from "./lib.js";
+
+const MOD = "prs", WIDTH = 496;
+const LIMIT = 50; // rows asked of each list
+const BODY = 20000; // characters of a description or comment drawn
+const TIMEOUT = 30000, HOOKS = 600000; // daft runs a repository's setup hooks, which install things
+const RUNNING = 15000, IDLE = 60000, SLOW = 120000; // reload after: checks running, nothing running, the rest
+const REPO = "nameWithOwner,url,defaultBranchRef,viewerPermission,deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed,issues";
+const OPEN = "number,title,author,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,url,updatedAt,additions,deletions,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup";
+const READ = { prs: `${OPEN},body,createdAt,changedFiles,comments,reviews,labels`, issues: "number,title,body,author,state,createdAt,updatedAt,labels,comments,url" };
+const NAMES = { prs: "Pull requests", issues: "Issues", foryou: "For you" };
+const REVIEW = { APPROVED: ["Approved", "ansi2"], CHANGES_REQUESTED: ["Changes requested", "ansi1"], REVIEW_REQUIRED: ["Review required", "muted"] };
+
+// "For you": open issues and pull requests in any repository that wait on the signed-in person.
+const GROUPS = [["review", "Review requested", "is:pr review-requested:@me"], ["mentions", "Mentioned", "mentions:@me"], ["assigned", "Assigned to you", "assignee:@me"], ["mine", "Your pull requests", "is:pr author:@me"]];
+const CLAIM = ["review", "mentions", "mine", "assigned"]; // an item in several searches shows in the first of these
+const QUERY = `query(${GROUPS.map(([id]) => `$${id}:String!`).join(",")}){${GROUPS.map(([id]) => `${id}:search(query:$${id},type:ISSUE,first:${LIMIT}){nodes{...I}}`).join(" ")}}
+fragment I on Node{__typename ... on Issue{number title url state updatedAt author{login} repository{nameWithOwner} labels(first:5){nodes{name color}}}
+... on PullRequest{number title url state updatedAt isDraft reviewDecision author{login} repository{nameWithOwner} labels(first:5){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}`;
+
+// A space's avatar color by its stored name, as the sidebars that draw avatars have it.
+const AVATAR = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
+
+const icon = (name, size, color) => svg(`mods/${MOD}/${name}.svg`).size(size).flex_none().text_color(color);
+const mono = () => settings().font_family ?? "JetBrains Mono";
+const red = (t) => (settings().dark ? t.ansi9 : t.ansi1); // plain red is hard to read on black
+const login = (author) => (author?.login ?? "ghost").replace(/^app\//, "");
+
+// What went wrong, for a person.
+function explain(e) {
+  const text = String(e?.message ?? e).trim(), line = text.split("\n").find((l) => l.trim())?.trim() ?? "";
+  if (/timed? ?out/i.test(text)) return { title: "GitHub didn't answer", body: "The request timed out. Refresh to try again." };
+  if (e?.missing) return { title: "GitHub CLI not found", body: "Install gh from cli.github.com, then run gh auth login." };
+  if (/gh auth login|not logged in|authentication/i.test(text)) return { title: "Not signed in to GitHub", body: "Run gh auth login in a terminal, then refresh." };
+  if (/no git remotes|none of the git remotes|not a github|could not resolve to a repository/i.test(text)) return { title: "Not on GitHub", body: "This repository has no GitHub remote, so only its worktrees show." };
+  return { title: "Couldn't load from GitHub", body: line.slice(0, 300) };
+}
+
+export default class Prs extends View {
+  init(_props, cx) {
+    const start = props() ?? {};
+    this.menu = start.role === "menu";
+    if (this.menu) { this.at = 0; this.handle = cx.focus_handle(); this.handle.focus(); return; }
+    this.tab = NAMES[localStorage.getItem("tab")] ? localStorage.getItem("tab") : "prs";
+    this.pins = JSON.parse(localStorage.getItem("pins") ?? "{}"); // space -> the repository picked for it
+    this.repos = new Map(); this.found = new Map();
+    this.r = undefined; // undefined: looking, null: not in a repository
+    this.open = this.detail = this.detailError = this.confirm = this.busy = this.projects = null;
+    this.notes = {}; this.inbox = null; this.inboxAt = 0; this.unread = new Set(); this.at = 0;
+    this.query = InputState.new({ placeholder: "Find a project" });
+    this.query.on("change", (_e, cx) => { this.at = 0; cx.notify(); });
+    this.query.on("submit", (_e, cx) => this.pin(this.matching()[this.at], cx));
+    cx.timer.every(3000, (cx) => this.tick(cx));
+    this.tick(cx);
+  }
+
+  // Timers keep running in a tab that isn't shown, and those copies shouldn't call GitHub.
+  // shortcut: a copy docked in a layout block always counts as shown, look at the layout if it's ever docked.
+  visible() {
+    const mine = panes().find((p) => p.pane === props()?.pane);
+    return window()?.visible !== false && (!mine || mine.tab === focused()?.tab);
+  }
+
+  // Where the terminal looked at last is. This pane has no folder, so a click in it changes nothing.
+  place() {
+    const f = focused(), space = spaces().find((s) => s.active), all = panes(), pane = all.find((p) => p.pane === f?.pane);
+    if (pane && !pane.terminal && this.last?.tab === pane.tab) return this.last;
+    const term = pane?.terminal ? pane : all.find((p) => p.tab === f?.tab && p.terminal);
+    const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
+    return (this.last = { tab: f?.tab, space: space?.id, cwd: term?.cwd || f?.cwd || space?.folder || null, on });
+  }
+
+  tick(cx) {
+    if (!this.visible()) return;
+    this.locate(cx);
+    const r = this.r, now = Date.now();
+    if (r && !r.loading && now >= r.next) this.load(r, cx);
+    if (r && !r.reading && now >= r.treesNext) this.readTrees(r, cx);
+    if (!this.inboxLoading && now - this.inboxAt > (this.tab === "foryou" ? SLOW : HOOKS)) this.loadInbox(cx);
+  }
+
+  // Finds the repository of the folder looked at. Another worktree of the same one changes nothing.
+  locate(cx) {
+    const { cwd, on, space } = this.place(), where = JSON.stringify([cwd, on, this.pins[space] ?? null]);
+    if (where === this.where) return;
+    this.where = where; this.cwd = cwd;
+    cx.spawn(async (cx) => {
+      let at = this.found.get(where);
+      if (!at) {
+        const git = cwd ? await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }).catch(() => null) : null;
+        if (git?.code === 0) at = { folder: repoFolder(git.stdout.trim()) };
+        else if (this.pins[space]) at = { folder: this.pins[space], pinned: true };
+        if (at) this.found.set(where, at);
+      }
+      if (this.where !== where) return;
+      const key = JSON.stringify([on, at?.folder]);
+      if (at && !this.repos.has(key)) this.repos.set(key, { folder: at.folder, on, repo: null, prs: [], closed: [], issues: [], trees: [], facts: [], expanded: new Set(), all: new Set(), next: 0, slowAt: 0, treesNext: 0 });
+      const r = at ? this.repos.get(key) : null;
+      if (r !== this.r) { this.r = r; this.confirm = null; if (!this.open?.repo) this.open = this.detail = null; }
+      this.pinned = Boolean(at?.pinned);
+      if (!r) await this.loadProjects(on);
+      cx.notify();
+      this.tick(cx);
+    });
+  }
+
+  // Runs a program on the repository's machine and gives what it printed, or rejects with why it failed.
+  async call(on, program, args, options) {
+    let result;
+    try { result = await exec(program, args, { on, timeout: TIMEOUT, ...options }); }
+    catch (e) { throw Object.assign(new Error(String(e?.message ?? e)), { missing: true }); }
+    if (result.code !== 0) throw new Error((result.stderr || result.stdout).replace(/\x1b\[[\d;]*m/g, "").trim() || `${program} failed`);
+    return result.stdout;
+  }
+  async gh(r, args) { return JSON.parse(await this.call(r.on, "gh", args, { cwd: r.folder })); }
+
+  load(r, cx, force) {
+    if (r.loading) return;
+    r.loading = true;
+    const slow = force || !r.repo || Date.now() - r.slowAt > SLOW;
+    cx.spawn(async (cx) => {
+      try {
+        if (slow) { r.repo = await this.gh(r, ["repo", "view", "--json", REPO]); r.slowAt = Date.now(); }
+        const list = (kind, state, fields) => this.gh(r, [kind, "list", "-R", r.repo.nameWithOwner, "--state", state, "--limit", String(LIMIT), "--json", fields]);
+        await Promise.all([
+          list("pr", "open", OPEN).then((prs) => { r.prs = prs.map((pr) => ({ ...pr, checks: checks(pr.statusCheckRollup) })); cx.notify(); }),
+          slow && list("pr", "closed", "number,title,state,author,headRefName,url,mergedAt,closedAt").then((closed) => { r.closed = closed.map((pr) => ({ ...pr, updatedAt: pr.mergedAt || pr.closedAt })); }),
+          slow && list("issue", "open", "number,title,author,labels,updatedAt,url,state").then((issues) => { r.issues = issues; r.issuesError = null; }, (e) => { r.issuesError = explain(e).body; }),
+        ]);
+        r.error = null;
+        if (this.r === r && this.open && !this.open.repo) await this.read(r, this.open);
+      } catch (e) { r.error = explain(e); }
+      finally {
+        r.loading = false;
+        r.next = Date.now() + (r.prs.some((pr) => count(pr.checks, "pending") || pr.mergeable === "UNKNOWN") ? RUNNING : IDLE);
+        cx.notify();
+      }
+    });
+    cx.notify();
+  }
+
+  // git names the worktrees at once; daft's facts about them take seconds in a large repository.
+  readTrees(r, cx) {
+    r.reading = true;
+    cx.spawn(async (cx) => {
+      const from = Date.now();
+      try {
+        const listed = await this.call(r.on, "git", ["worktree", "list", "--porcelain"], { cwd: r.folder });
+        r.trees = worktrees(listed, r.facts); cx.notify();
+        r.facts = JSON.parse(await this.call(r.on, "daft", ["list", "--columns=-pr", "--format", "json"], { cwd: r.folder, timeout: 60000 }));
+        r.trees = worktrees(listed, r.facts); r.daft = true;
+      } catch (e) { if (e.missing) r.daft = false; } // without daft: the worktrees, not their facts
+      finally { r.reading = false; r.treesNext = Date.now() + Math.max(30000, 10 * (Date.now() - from)); cx.notify(); }
+    });
+  }
+
+  async loadProjects(on) {
+    try { this.projects = JSON.parse(await this.call(on, "daft", ["repo", "list", "--format", "json"])).filter((p) => !p.removed_at); }
+    catch { this.projects = []; }
+  }
+
+  loadInbox(cx) {
+    this.inboxLoading = true; this.inboxAt = Date.now();
+    cx.spawn(async (cx) => {
+      try {
+        const { data } = JSON.parse(await this.call(null, "gh", ["api", "graphql", "-f", `query=${QUERY}`, ...GROUPS.flatMap(([id, , q]) => ["-f", `${id}=is:open archived:false ${q} sort:updated-desc`])]));
+        const seen = new Set(), inbox = {};
+        for (const id of CLAIM) inbox[id] = (data[id]?.nodes ?? []).filter((n) => n?.url && !seen.has(n.url) && seen.add(n.url)).map((n) => ({
+          ...n, kind: n.__typename === "PullRequest" ? "prs" : "issues", repo: n.repository.nameWithOwner, labels: n.labels?.nodes ?? [],
+          rollup: { SUCCESS: "pass", FAILURE: "fail", ERROR: "fail", PENDING: "pending", EXPECTED: "pending" }[n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state] ?? "none",
+        }));
+        this.inbox = inbox; this.inboxError = null;
+        // Failing here only loses the unread marks.
+        const unread = await this.call(null, "gh", ["api", "notifications", "--paginate", "-q", '.[] | select(.subject.url != null) | .subject.url | capture("repos/(?<r>[^/]+/[^/]+)/(issues|pulls)/(?<n>[0-9]+)$") | "\\(.r)#\\(.n)"']).catch(() => "");
+        this.unread = new Set(unread.split("\n"));
+      } catch (e) { this.inboxError = explain(e); }
+      finally { this.inboxLoading = false; cx.notify(); }
+    });
+  }
+
+  async read(r, open) {
+    const repo = open.repo ?? r.repo.nameWithOwner, args = [open.kind === "prs" ? "pr" : "issue", "view", String(open.number), "-R", repo, "--json", READ[open.kind]];
+    try {
+      const detail = JSON.parse(await this.call(open.repo ? null : r.on, "gh", args));
+      if (this.open === open) { this.detail = { ...detail, checks: checks(detail.statusCheckRollup) }; this.detailError = null; }
+    } catch (e) { if (this.open === open && !this.detail) this.detailError = explain(e).body; }
+  }
+
+  pick(kind, item, cx, confirm = null) {
+    // An item from "For you" keeps its own repository, unless that is the one shown.
+    const open = { kind, number: item.number, item, repo: item.repo === this.r?.repo?.nameWithOwner ? undefined : item.repo }, r = this.r;
+    this.open = open; this.detail = this.detailError = null; this.confirm = confirm;
+    cx.spawn(async (cx) => { await this.read(r, open); cx.notify(); });
+    cx.notify();
+  }
+
+  matching() {
+    const text = this.query.value().trim().toLowerCase();
+    return (this.projects ?? []).filter((p) => p.name.toLowerCase().includes(text));
+  }
+
+  pin(project, cx) {
+    if (!project) return;
+    this.setPin(project.path, cx); this.query.set_value(""); this.query.blur();
+  }
+  setPin(path, cx) {
+    const { space } = this.place();
+    if (path) this.pins[space] = path; else delete this.pins[space];
+    localStorage.setItem("pins", JSON.stringify(this.pins));
+    this.locate(cx); cx.notify();
+  }
+
+  // ---- actions
+
+  // The spaces with a terminal in each worktree, worked out once per frame: every
+  // read of spaces() and panes() copies the whole list.
+  spacesByTree() {
+    const found = new Map(), { on, trees } = this.r, folders = new Map();
+    for (const p of panes()) if (p.cwd) folders.set(p.tab, [...(folders.get(p.tab) ?? []), p.cwd]);
+    for (const s of spaces()) {
+      if ((s.machine ?? null) !== on) continue;
+      const live = s.tabs.flatMap((tab) => folders.get(tab.id) ?? []);
+      for (const tree of new Set((live.length ? live : [s.folder]).map((folder) => treeOf(folder, trees)))) if (tree) found.set(tree, [...(found.get(tree) ?? []), s]);
+    }
+    return found;
+  }
+  spacesOn(tree) { return this.byTree.get(tree) ?? []; }
+
+  openSpace(tree) { run("space.new", { name: tree.branch ?? tree.path.split("/").pop(), folder: tree.path, machine: this.r.on ?? "" }); }
+
+  // daft makes the worktree, on a fork's branch too, and runs the repository's setup hooks.
+  openTree(r, pr, cx) {
+    if (this.busy) return;
+    this.busy = { number: pr.number, text: "Making its worktree" }; delete this.notes[pr.number];
+    cx.spawn(async (cx) => {
+      try {
+        const before = new Set(r.trees.map((w) => w.path));
+        await this.call(r.on, "daft", ["go", `pr:${pr.number}`], { cwd: r.folder, timeout: HOOKS });
+        r.trees = worktrees(await this.call(r.on, "git", ["worktree", "list", "--porcelain"], { cwd: r.folder }), r.facts); r.treesNext = 0;
+        const tree = r.trees.find((w) => !before.has(w.path)) ?? r.trees.find((w) => w.branch === pr.headRefName);
+        if (!tree) throw new Error("daft finished, but there's no worktree on this branch.");
+        if (this.r === r) this.openSpace(tree);
+      } catch (e) { this.notes[pr.number] = e.missing ? "daft isn't installed here." : e.message; }
+      finally { this.busy = null; cx.notify(); }
+    });
+    cx.notify();
+  }
+
+  act(r, pr, act, cx) {
+    if (this.busy) return;
+    this.busy = { number: pr.number, text: { merge: "Merging", ready: "Marking as ready", base: "Changing the base" }[act.kind] };
+    this.confirm = null; delete this.notes[pr.number];
+    cx.spawn(async (cx) => {
+      try { this.notes[pr.number] = await carryOut((program, args, options) => this.call(r.on, program, args, { timeout: 120000, ...options }), { repo: r.repo.nameWithOwner, folder: r.folder }, pr, act); }
+      catch (e) { this.notes[pr.number] = e.message; }
+      finally { this.busy = null; r.treesNext = 0; this.load(r, cx, true); cx.notify(); }
+    });
+    cx.notify();
+  }
+
+  // What the confirmation starts with. Anything that could lose work starts unticked or isn't offered.
+  askMerge(r, pr, method) {
+    const tree = treeFor(pr, r.trees), others = r.prs.filter((p) => p.baseRefName === pr.headRefName);
+    const keep = tree && r.daft ? keeps(tree) : null;
+    return {
+      kind: "merge", method, keep, others, tree: tree && r.daft && !keep ? tree : null,
+      removeTree: Boolean(tree && r.daft && !keep && !this.spacesOn(tree).length),
+      canDelete: !pr.isCrossRepository && !r.repo.deleteBranchOnMerge, deleteBranch: !pr.isCrossRepository && !r.repo.deleteBranchOnMerge && !others.length,
+    };
+  }
+
+  // ---- pieces
+
+  button(id, label, t, { primary, disabled, onClick }) {
+    return Button.new(id).h(26).px(10).flex().flex_none().items_center().justify_center().rounded(7).border_1().text_size(12).font_medium().disabled(Boolean(disabled))
+      .bg(primary ? t.solid : t.background).text_color(primary ? t.solid_foreground : disabled ? t.muted : t.foreground).border_color(primary ? t.solid : t.border)
+      .when(!disabled, (e) => e.cursor_pointer().hover((s) => (primary ? s.opacity(0.85) : s.bg(t.hover))).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }))
+      .child(label);
+  }
+
+  iconButton(id, name, label, t, onClick, spin) {
+    const glyph = svg(`mods/${MOD}/${name}.svg`).size(14);
+    return Button.new(id).size(26).flex().flex_none().items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted).accessibility_label(label).tooltip(label)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(spin ? glyph.spin(900) : glyph);
+  }
+
+  stateIcon(state, t, size) {
+    if (state === "pending") return icon("spinner", size, t.working).spin(900);
+    const [name, color] = { pass: ["circle-check", t.ansi2], fail: ["circle-x", red(t)], skip: ["circle-minus", t.muted], none: ["pr", t.muted] }[state];
+    return icon(name, size, color);
+  }
+
+  // A space on a worktree: its avatar and its agents' status. Click to go there.
+  chip(s, key, t) {
+    const color = (shared("space.colors") ?? {})[s.id] ?? "ansi6";
+    return Button.new(`${key}-${s.id}`).h(26).pl(4).pr(s.status ? 7 : 4).gap(6).flex().flex_none().items_center().rounded(7).border_1().border_color(t.border).cursor_pointer()
+      .accessibility_label(`Go to ${s.name}`).tooltip(s.status ? `${s.name}: ${s.status}` : s.name).hover((e) => e.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); run("space.select", { id: s.id }); })
+      .child(div().size(18).flex().items_center().justify_center().rounded(5).bg(color.startsWith("#") ? color : AVATAR[color] ?? t[color]).text_color("#ffffff").text_size(10.5).font_semibold().child([...s.name][0]?.toUpperCase() ?? "?"))
+      .when(s.status === "working", (e) => e.child(icon("spinner", 11, t.working).spin(900)))
+      .when(Boolean(s.status) && s.status !== "working", (e) => e.child(div().size(7).rounded(4).border_1().border_color(s.status === "idle" ? t.muted : t[s.status]).when(s.status !== "idle", (d) => d.bg(t[s.status]))));
+  }
+  chips(tree, key, t) {
+    const on = this.spacesOn(tree);
+    return on.length ? on.slice(0, 3).map((s) => this.chip(s, key, t)) : [this.button(`${key}-open`, "Open", t, { onClick: () => this.openSpace(tree) })];
+  }
+
+  heading(text, n, t, right = []) {
+    return h_flex().h(32).px(8).gap(6).flex_none().items_center().text_size(12).text_color(t.muted)
+      .child(div().font_medium().child(text)).child(div().text_size(11).child(String(n ?? ""))).child(div().flex_1()).children(right);
+  }
+
+  changes(pr, t) { return pr.additions === undefined ? [] : [div().text_color(t.ansi2).child(`+${pr.additions}`), div().text_color(red(t)).child(`−${pr.deletions}`)]; }
+
+  checkRows(pr, t) {
+    const all = this.r.all.has(pr.number), urgent = pr.checks.filter((c) => c.state === "fail" || c.state === "pending"), rest = pr.checks.length - urgent.length;
+    const said = [["pass", "passed"], ["skip", "skipped"]].filter(([s]) => count(pr.checks, s)).map(([s, word]) => `${count(pr.checks, s)} ${word}`).join(", ");
+    const row = (c) => {
+      const took = c.completedAt && c.startedAt ? Date.parse(c.completedAt) - Date.parse(c.startedAt) : c.state === "pending" && c.startedAt ? Date.now() - Date.parse(c.startedAt) : 0;
+      return h_flex().id(`check-${pr.number}-${c.name}`).h(25).px(4).gap(9).flex_none().items_center().rounded(5)
+        .when(Boolean(c.url), (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(c.url); }))
+        .child(this.stateIcon(c.state, t, 13)).child(div().flex_1().min_w(0).truncate().font_family(mono()).text_size(12).child(c.name))
+        .when(took >= 1000 && c.state !== "skip", (e) => e.child(div().flex_none().text_size(11.5).text_color(t.muted).child(span(took))));
+    };
+    return v_flex()
+      .children((all ? pr.checks : urgent).map(row))
+      .when(rest > 0, (e) => e.child(h_flex().id(`checks-${pr.number}`).h(25).px(4).gap(9).flex_none().items_center().rounded(5).cursor_pointer().hover((s) => s.bg(t.hover)).text_size(12).text_color(t.muted)
+        .on_click((_e, cx) => { cx.stop_propagation(); if (!this.r.all.delete(pr.number)) this.r.all.add(pr.number); cx.notify(); })
+        .child(this.stateIcon(count(pr.checks, "pass") ? "pass" : "skip", t, 13)).child(div().flex_1().child(all ? "Show fewer" : said)).child(icon(all ? "chevron-down" : "chevron-right", 12, t.muted))))
+      .when(!pr.checks.length, (e) => e.child(div().h(25).px(4).text_size(12).text_color(t.muted).child("No checks")));
+  }
+
+  // What can be done with a pull request next: merge it, mark it ready, or why neither.
+  next(r, pr, t, ask) {
+    const why = blocker(pr), ways = methods(r.repo), id = `next-${pr.number}`;
+    if (!canWrite(r.repo)) return [];
+    if (pr.isDraft) return [this.button(id, "Ready for review", t, { onClick: (cx) => ask(cx, { kind: "ready" }) })];
+    if (why || !ways.length) return [this.button(id, why ?? "Merging is off", t, { disabled: true })];
+    return [this.button(id, ways[0].label, t, { primary: true, onClick: (cx) => ask(cx, this.askMerge(r, pr, ways[0])) })];
+  }
+
+  worktreeButtons(r, pr, t) {
+    const tree = treeFor(pr, r.trees);
+    if (tree) return this.chips(tree, `tree-${pr.number}`, t);
+    return r.daft ? [this.button(`tree-${pr.number}`, "Open in a worktree", t, { onClick: (cx) => this.openTree(r, pr, cx) })] : [];
+  }
+
+  note(pr, t) {
+    const busy = this.busy?.number === pr.number ? this.busy.text : null, note = this.notes[pr.number];
+    if (!busy && !note) return [];
+    return [h_flex().gap(8).items_start().text_size(12).text_color(busy ? t.muted : red(t)).children(busy ? [icon("spinner", 13, t.working).spin(900)] : []).child(div().flex_1().min_w(0).child(busy ?? note))];
+  }
+
+  prRow(r, pr, t) {
+    const open = r.expanded.has(pr.number), review = REVIEW[pr.reviewDecision];
+    return v_flex().id(`pr-${pr.number}`).flex_none().rounded(9).border_1().border_color(open ? t.border : t.background).when(open, (e) => e.bg(t.surface))
+      .child(h_flex().id(`pr-head-${pr.number}`).px(8).py(8).gap(10).items_start().rounded(8).cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { if (!r.expanded.delete(pr.number)) r.expanded.add(pr.number); cx.notify(); }).on_mouse_down("right", (_e, cx) => this.menuFor(pr, cx))
+        .child(div().pt(1).flex_none().child(this.stateIcon(overall(pr.checks), t, 16)))
+        .child(v_flex().flex_1().min_w(0).gap(3)
+          .child(div().font_medium().child(pr.title))
+          .child(h_flex().flex_wrap().gap(8).text_size(11.5).text_color(t.muted).child(`#${pr.number}`).child(login(pr.author)).child(ago(pr.updatedAt)).children(this.changes(pr, t))
+            .when(pr.isDraft, (e) => e.child("Draft")).when(Boolean(review) && pr.reviewDecision !== "REVIEW_REQUIRED", (e) => e.child(div().text_color(t[review[1]]).child(review[0])))
+            .when(pr.baseRefName !== r.repo.defaultBranchRef.name, (e) => e.child(`into ${pr.baseRefName}`))))
+        .child(div().pt(2).flex_none().child(icon(open ? "chevron-down" : "chevron-right", 13, t.muted))))
+      .when(open, (e) => e
+        .child(v_flex().pl(32).pr(8).pb(7).child(this.checkRows(pr, t)))
+        .children(this.note(pr, t).map((n) => div().pl(36).pr(10).pb(8).child(n)))
+        .child(h_flex().px(8).py(8).gap(6).items_center().flex_wrap().border_t(1).border_color(t.border)
+          .child(this.button(`read-${pr.number}`, "Read", t, { onClick: (cx) => this.pick("prs", pr, cx) })).children(this.worktreeButtons(r, pr, t)).child(div().flex_1())
+          .children(this.next(r, pr, t, (cx, confirm) => this.pick("prs", pr, cx, confirm)))));
+  }
+
+  treeRow(r, tree, t) {
+    const f = tree.facts, files = uncommitted(tree), past = r.closed.find((pr) => pr.headRefName === tree.branch), pushed = f?.remote_ahead === 0;
+    const facts = [
+      files ? div().text_color(t.ansi3).child(`${plural(files, "file")} uncommitted`) : null,
+      f && (f.ahead || f.behind) ? `${f.ahead ? `${f.ahead} ahead` : "No commits yet"}${f.behind ? `, ${f.behind} behind` : ""}` : null,
+      past ? `${past.mergedAt ? "Merged" : "Closed"} #${past.number}` : pushed ? "Pushed" : f?.remote_ahead ? `${f.remote_ahead} not pushed` : null,
+      f?.last_commit_age ?? null,
+    ].filter(Boolean);
+    const create = r.repo && pushed && f.ahead > 0 && !past?.mergedAt;
+    return h_flex().id(`wt-${tree.path}`).flex_none().flex_wrap().px(8).py(7).gap(10).items_center()
+      .child(h_flex().flex_1().min_w(170).gap(10).items_start().child(div().pt(1).flex_none().child(icon("branch", 15, t.muted)))
+        .child(v_flex().flex_1().min_w(0).gap(3).child(div().font_family(mono()).text_size(12).child(tree.branch ?? tree.path.split("/").pop()))
+          .child(h_flex().flex_wrap().gap(8).text_size(11.5).text_color(t.muted).children(facts))))
+      .child(h_flex().flex_none().gap(6).when(create, (e) => e.child(this.button(`create-${tree.path}`, "Create PR", t, { onClick: (cx) => cx.open_url(compareUrl(r.repo, tree.branch)) }))).children(this.chips(tree, `wt-${tree.path}`, t)));
+  }
+
+  prList(r, t) {
+    const here = treeOf(this.cwd, r.trees), mine = here && r.prs.find((pr) => treeFor(pr, [here])), others = r.prs.filter((pr) => pr !== mine);
+    if (mine && r.seen !== mine.number) { r.seen = mine.number; r.expanded.add(mine.number); }
+    const taken = new Set(r.prs.map((pr) => treeFor(pr, r.trees)).filter(Boolean));
+    const rank = (w) => (w === here ? 0 : this.spacesOn(w).length ? 1 : 2);
+    const trees = r.trees.filter((w) => !taken.has(w) && !w.facts?.is_default_branch && (!r.repo || w.branch !== r.repo.defaultBranchRef.name)).map((w) => [rank(w), w]).sort((a, b) => a[0] - b[0]).map(([, w]) => w);
+    const running = others.filter((pr) => overall(pr.checks) === "pending").length, failing = others.filter((pr) => overall(pr.checks) === "fail").length;
+    const loading = !r.repo && !r.error;
+    return v_flex().id("prs-list").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6).gap(2)
+      .when(Boolean(r.error), (e) => e.child(this.message(r.error, t)))
+      .when(Boolean(mine), (e) => e.child(this.heading("This worktree", "", t)).child(this.prRow(r, mine, t)).child(div().h(8).flex_none()))
+      .when(others.length > 0, (e) => e.child(this.heading("Open", others.length >= LIMIT ? `${LIMIT}+` : others.length, t, [
+        ...(failing ? [div().text_color(red(t)).child(`${failing} failing`)] : []), ...(running ? [div().text_color(t.working).child(`${running} running`)] : [])])).children(others.map((pr) => this.prRow(r, pr, t))))
+      .when(loading || (!r.error && !r.prs.length), (e) => e.child(h_flex().h(40).px(8).gap(10).flex_none().items_center().text_color(t.muted).child(icon("pr", 15, t.muted)).child(loading ? "Loading pull requests" : "No open pull requests")))
+      .when(trees.length > 0, (e) => e.child(div().h(6).flex_none()).child(this.heading("Worktrees without a PR", trees.length, t)).children(trees.map((w) => this.treeRow(r, w, t))))
+      .when(r.closed.length > 0, (e) => e
+        .child(h_flex().id("prs-closed").mt(6).h(34).px(8).gap(6).flex_none().items_center().border_t(1).border_color(t.border).cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => { r.showClosed = !r.showClosed; cx.notify(); })
+          .child(icon(r.showClosed ? "chevron-down" : "chevron-right", 12, t.muted)).child(div().font_medium().child("Closed and merged")).child(div().text_size(11).child(r.closed.length >= LIMIT ? `Last ${LIMIT}` : String(r.closed.length))))
+        .children(r.showClosed ? r.closed.map((pr) => this.itemRow("prs", pr, t, "closed")) : []));
+  }
+
+  // ---- issues and "For you"
+
+  stateOf(kind, d, t) {
+    if (kind === "issues") return d.state === "CLOSED" ? ["Closed", t.ansi5, "issue-closed"] : ["Open", t.ansi2, "issue"];
+    return d.state === "MERGED" ? ["Merged", t.ansi5, "merged"] : d.state === "CLOSED" ? ["Closed", red(t), "pr"] : d.isDraft ? ["Draft", t.muted, "pr-draft"] : ["Open", t.ansi2, "pr"];
+  }
+
+  label(l, t) {
+    return h_flex().flex_none().h(16).px(5).gap(4).items_center().rounded(8).border_1().border_color(t.border).text_size(10.5).text_color(t.muted)
+      .child(div().size(6).flex_none().rounded(3).bg(`#${l.color || "888888"}`)).child(div().max_w(96).truncate().child(l.name));
+  }
+
+  itemRow(kind, it, t, group) {
+    const [, color, name] = this.stateOf(kind, it, t), labels = it.labels ?? [], fresh = it.repo && this.unread.has(`${it.repo}#${it.number}`), review = REVIEW[it.reviewDecision];
+    return h_flex().id(`${group}-${it.url}`).flex_none().px(8).py(7).gap(10).items_start().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => this.pick(kind, it, cx)).on_mouse_down("right", (_e, cx) => this.menuFor(it, cx))
+      .child(div().pt(1).flex_none().child(it.rollup && it.rollup !== "none" ? this.stateIcon(it.rollup, t, 15) : icon(name, 15, color)))
+      .child(v_flex().flex_1().min_w(0).gap(3)
+        .child(h_flex().min_w(0).gap(7).items_center().child(div().min_w(0).truncate().child(it.title)).when(Boolean(fresh), (e) => e.child(div().id(`new-${it.url}`).size(7).flex_none().rounded(4).bg(t.accent).tooltip("Unread on GitHub"))))
+        .child(h_flex().flex_wrap().gap(8).items_center().text_size(11.5).text_color(t.muted).child(`${it.repo ?? ""}#${it.number}`).child(login(it.author)).child(ago(it.updatedAt))
+          .when(Boolean(review) && it.reviewDecision !== "REVIEW_REQUIRED", (e) => e.child(div().text_color(t[review[1]]).child(review[0])))
+          .children(labels.slice(0, 2).map((l) => this.label(l, t))).when(labels.length > 2, (e) => e.child(`+${labels.length - 2}`))));
+  }
+
+  issueList(r, t) {
+    return v_flex().id("prs-issues").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6)
+      .when(Boolean(r.error), (e) => e.child(this.message(r.error, t)))
+      .children(r.issues.map((it) => this.itemRow("issues", it, t, "issue")))
+      .when(!r.error && !r.issues.length, (e) => e.child(div().p(8).text_color(t.muted).child(r.issuesError ?? (r.repo ? "No open issues" : "Loading issues"))))
+      .when(r.issues.length >= LIMIT, (e) => e.child(div().p(8).text_size(11.5).text_color(t.muted).child(`The ${LIMIT} newest`)));
+  }
+
+  forYou(t) {
+    const groups = GROUPS.map(([id, title]) => [id, title, this.inbox?.[id] ?? []]).filter(([, , items]) => items.length);
+    return v_flex().id("prs-foryou").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6)
+      .when(Boolean(this.inboxError), (e) => e.child(this.message(this.inboxError, t)))
+      .when(!this.inboxError && !groups.length, (e) => e.child(div().p(8).text_color(t.muted).child(this.inbox ? "Nothing is waiting for you" : "Loading")))
+      .children(groups.flatMap(([id, title, items]) => [this.heading(title, items.length >= LIMIT ? `${LIMIT}+` : items.length, t), ...items.map((it) => this.itemRow(it.kind, it, t, id))]));
+  }
+
+  // ---- one pull request or issue
+
+  detailView(t) {
+    const { kind, number, item, repo } = this.open, d = { ...item, ...this.detail }, pr = kind === "prs", r = this.r, local = pr && !repo && Boolean(r?.repo) && Boolean(this.detail);
+    const [word, color, name] = this.stateOf(kind, d, t), tree = local ? treeFor(d, r.trees) : null, files = uncommitted(tree), review = pr ? REVIEW[d.reviewDecision] : null;
+    const thread = [...(d.comments ?? []), ...(d.reviews ?? []).filter((v) => v.body?.trim()).map((v) => ({ ...v, createdAt: v.submittedAt, review: REVIEW[v.state]?.[0] }))].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    const text = (id, body) => TextView.markdown(id, body.length > BODY ? `${body.slice(0, BODY)}\n\n…` : body).selectable(true);
+    const line = (glyph, first) => h_flex().min_h(38).pl(11).pr(8).gap(9).items_center().when(!first, (e) => e.border_t(1).border_color(t.border)).child(glyph);
+    const state = pr && d.checks ? overall(d.checks) : "none";
+    return v_flex().flex_1().min_h(0)
+      .child(v_flex().id(`prs-detail-${d.url}`).flex_1().min_h(0).overflow_y_scrollbar().p(16).gap(12)
+        .child(div().text_size(17).font_semibold().child(d.title))
+        .child(h_flex().flex_wrap().gap(10).items_center().text_size(12).text_color(t.muted)
+          .child(h_flex().flex_none().gap(5).items_center().font_medium().text_color(color).child(icon(name, 13, color)).child(word))
+          .child(`${login(d.author)}, ${ago(d.createdAt ?? d.updatedAt)}`).when(d.changedFiles !== undefined, (e) => e.child(plural(d.changedFiles, "file"))).children(this.changes(d, t))
+          .when(Boolean(review), (e) => e.child(div().text_color(t[review[1]]).child(review[0]))).children((d.labels ?? []).map((l) => this.label(l, t))))
+        .when(pr && Boolean(this.detail), (e) => e.child(v_flex().flex_none().rounded(9).border_1().border_color(t.border).text_size(12.5)
+          .child(line(icon("branch", 14, t.muted), true).child(div().flex_1().min_w(0).truncate().font_family(mono()).text_size(12).child(d.headRefName)).child(div().flex_none().text_color(t.muted).child("into")).child(div().flex_none().max_w(160).truncate().font_family(mono()).text_size(12).child(d.baseRefName)))
+          .when(local && d.state === "OPEN" && (Boolean(tree) || Boolean(r.daft)), (e) => e.child(line(icon("folder", 14, t.muted))
+            .child(div().flex_1().min_w(0).child(!tree ? "Not in a worktree" : files === null ? "In a worktree" : files ? `In a worktree, ${plural(files, "file")} uncommitted` : "In a worktree, nothing uncommitted")).children(this.worktreeButtons(r, d, t))))
+          .when(local, (e) => e.child(v_flex().px(7).py(6).border_t(1).border_color(t.border).child(this.checkRows(d, t))))
+          .when(!local && state !== "none", (e) => e.child(line(this.stateIcon(state, t, 14)).child({ pass: "Checks passed", fail: "Checks failing", pending: "Checks running", skip: "Checks skipped" }[state])))))
+        .when(!this.detail, (e) => e.child(div().text_color(this.detailError ? red(t) : t.muted).child(this.detailError ?? "Loading")))
+        .when(Boolean(this.detail), (e) => e.child(d.body?.trim() ? text(`body-${d.url}`, d.body) : div().text_color(t.muted).child("No description"))
+          .children(thread.map((c, i) => v_flex().gap(6).pt(12).border_t(1).border_color(t.border)
+            .child(h_flex().gap(8).text_size(12).text_color(t.muted).child(div().font_semibold().text_color(t.foreground).child(login(c.author))).child(ago(c.createdAt)).children(c.review ? [c.review] : []))
+            .child(text(`comment-${d.url}-${i}`, c.body ?? ""))))))
+      .when(local && (d.state === "OPEN" || Boolean(this.notes[number])), (e) => e.child(this.confirm ? this.confirmView(r, d, t) : this.footer(r, d, t)));
+  }
+
+  footer(r, pr, t) {
+    const why = blocker(pr), failing = count(pr.checks, "fail"), ways = methods(r.repo), more = ways.slice(1), base = r.repo.defaultBranchRef.name;
+    const ask = (cx, confirm) => { this.confirm = confirm; this.more = false; cx.notify(); };
+    const extra = [...(why ? [] : more.map((m) => [m.label, () => this.askMerge(r, pr, m)])), ...(pr.baseRefName === base ? [] : [[`Change its base to ${base}`, () => ({ kind: "base", base })]])];
+    const says = why ?? (failing ? `${plural(failing, "check")} failing` : "Ready to merge");
+    const busy = this.busy?.number === pr.number;
+    return v_flex().flex_none().px(16).py(11).gap(10).border_t(1).border_color(t.border)
+      .children(this.note(pr, t))
+      .when(pr.state === "OPEN" && !busy, (e) => e
+        .when(Boolean(this.more) && extra.length > 0, (e) => e.child(v_flex().p(4).rounded(7).border_1().border_color(t.border).bg(t.popover)
+          .children(extra.map(([label, confirm], i) => h_flex().id(`more-${i}`).h(28).px(8).rounded(5).items_center().cursor_pointer().text_size(12.5).hover((s) => s.bg(t.hover)).on_click((_e, cx) => ask(cx, confirm())).child(label)))))
+        .child(h_flex().gap(8).items_center().child(why === "Checking" || why === "Checks running" ? this.stateIcon("pending", t, 15) : this.stateIcon(failing || why === "Conflicts" ? "fail" : why ? "skip" : "pass", t, 15))
+          .child(div().flex_1().min_w(0).font_medium().child(says))
+          .when(canWrite(r.repo), (e) => e
+            .children(why && !pr.isDraft ? [] : this.next(r, pr, t, ask))
+            .when(extra.length > 0, (e) => e.child(this.iconButton("more", "chevron-down", "More ways to merge", t, (cx) => { this.more = !this.more; cx.notify(); }))))));
+  }
+
+  confirmView(r, pr, t) {
+    const c = this.confirm, failing = count(pr.checks, "fail"), blocked = c.kind === "merge" ? blocker(pr) : null;
+    const title = { merge: () => `${c.method.label} #${pr.number} into ${pr.baseRefName}?`, ready: () => `Mark #${pr.number} as ready for review?`, base: () => `Change the base of #${pr.number} from ${pr.baseRefName} to ${c.base}?` }[c.kind]();
+    const yes = { merge: c.method?.label, ready: "Ready for review", base: "Change base" }[c.kind];
+    const says = (text, color = t.muted) => div().text_size(12).text_color(color).child(text);
+    const box = (key, label, sub) => h_flex().gap(10).items_start()
+      .child(Checkbox.new(`confirm-${key}`).checked(c[key]).accessibility_label(label).on_change((on, cx) => { c[key] = on; cx.notify(); }).mt(2).size(15).flex().flex_none().items_center().justify_center().rounded(4).border_1().cursor_pointer()
+        .border_color(c[key] ? t.accent : t.muted).bg(c[key] ? t.accent : t.background).children(c[key] ? [icon("check", 11, t.accent_foreground)] : []))
+      .child(v_flex().id(`confirm-${key}-text`).flex_1().min_w(0).gap(1).cursor_pointer().on_click((_e, cx) => { c[key] = !c[key]; cx.notify(); }).child(label).child(says(sub)));
+    const merge = c.kind === "merge", on = merge && c.tree ? this.spacesOn(c.tree) : [];
+    return v_flex().flex_none().px(16).py(14).gap(11).border_t(1).border_color(t.border).bg(t.surface)
+      .child(div().text_size(14).font_semibold().child(title))
+      .when(merge && failing > 0, (e) => e.child(says(`${plural(failing, "check")} failing.`, red(t))))
+      .when(merge && Boolean(c.tree), (e) => e.child(box("removeTree", "Remove its worktree", on.length ? `${on.map((s) => s.name).join(", ")} ${on.length === 1 ? "is" : "are"} open in it.` : "daft runs its clean-up steps, then deletes the folder and the local branch.")))
+      .when(merge && Boolean(c.keep), (e) => e.child(says(`Its worktree stays: ${c.keep}.`)))
+      .when(merge && c.canDelete, (e) => e.child(box("deleteBranch", "Delete the branch on GitHub", c.others.length ? `${c.others.map((p) => `#${p.number}`).join(", ")} ${c.others.length === 1 ? "is" : "are"} based on it.` : pr.headRefName)))
+      .when(merge && r.repo.deleteBranchOnMerge && !pr.isCrossRepository, (e) => e.child(says("GitHub deletes its branch after the merge.")))
+      .child(h_flex().gap(8)
+        .child(this.button("confirm-yes", blocked ?? yes, t, { primary: !blocked, disabled: blocked, onClick: (cx) => this.act(r, pr, { ...c, method: c.method?.id }, cx) }))
+        .child(this.button("confirm-no", "Cancel", t, { onClick: (cx) => { this.confirm = null; cx.notify(); } })));
+  }
+
+  // ---- around them
+
+  message(m, t) { return v_flex().p(8).gap(4).child(div().font_semibold().child(m.title)).child(div().text_size(12).text_color(t.muted).child(m.body ?? "")); }
+
+  // A space whose terminals aren't in a repository: pick the one it is for.
+  picker(t) {
+    const all = this.matching(), { cwd } = this.last ?? {};
+    if (!this.projects?.length) return this.message({ title: "Not in a repository", body: "Focus a terminal inside a repository to see its pull requests." }, t).p(16);
+    return v_flex().id("prs-picker").flex_1().min_h(0).on_key_down((e, cx) => {
+      if (!all.length || (e.key !== "down" && e.key !== "up")) return;
+      this.at = (this.at + (e.key === "down" ? 1 : all.length - 1)) % all.length; cx.stop_propagation(); cx.notify();
+    })
+      .child(v_flex().px(16).pt(16).pb(12).gap(5).child(div().text_size(15).font_semibold().child("Which project is this space for?"))
+        .child(div().text_color(t.muted).child(`${cwd ? `Its terminals are in ${cwd}, which isn't a repository. ` : ""}Pick one and this space will remember it.`)))
+      .child(h_flex().id("prs-find").mx(14).mb(8).h(34).px(11).gap(9).flex_none().items_center().rounded(8).border_1().border_color(t.border).cursor_text().on_mouse_down("left", () => this.query.focus())
+        .child(icon("search", 14, t.muted)).child(div().flex_1().min_w(0).child(Input.new(this.query).h_full().text_color(t.foreground))))
+      .child(v_flex().id("prs-projects").flex_1().min_h(0).overflow_y_scrollbar().px(8).gap(1)
+        .children(all.map((p, i) => h_flex().id(`project-${p.path}`).h(36).px(10).gap(10).flex_none().items_center().rounded(7).cursor_pointer().when(i === this.at, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.pin(p, cx)).child(icon("folder", 14, t.muted)).child(div().flex_1().min_w(0).truncate().font_medium().child(p.name)).child(div().flex_none().text_size(12).text_color(t.muted).child(plural(p.worktrees, "worktree")))))
+        .when(!all.length, (e) => e.child(div().p(8).text_color(t.muted).child("No project by that name"))));
+  }
+
+  menuFor(item, cx) {
+    cx.stop_propagation();
+    openOverlay({ mod: MOD, kind: "popup", at: "pointer", width: 200, height: 72, props: { role: "menu", url: item.url } });
+  }
+
+  // An item acts before the popup closes, since a popup's tasks end when it does.
+  menuView() {
+    const t = theme(), { url, overlay } = props();
+    const items = [["Open on GitHub", "external", (cx) => cx.open_url(url)], ["Copy link", "link", (cx) => cx.write_to_clipboard(url)]];
+    const choose = (i, cx) => { if (url) items[i][2](cx); closeOverlay(overlay); };
+    return v_flex().id("prs-menu").track_focus(this.handle).w_full().p(5).bg(t.popover).text_size(12.8)
+      .on_key_down((e, cx) => {
+        if (e.key === "down" || e.key === "up") this.at = 1 - this.at;
+        else if (e.key === "enter") choose(this.at, cx);
+        else if (e.key === "escape") closeOverlay(overlay);
+        else return;
+        cx.stop_propagation(); cx.notify();
+      })
+      .children(items.map(([label, name], i) => h_flex().id(`menu-${i}`).h(31).px(8).gap(9).items_center().rounded(7).cursor_pointer().text_color(t.foreground)
+        .when(i === this.at, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => choose(i, cx)).child(icon(name, 14, t.muted)).child(label)));
+  }
+
+  header(t) {
+    const r = this.r, open = this.open, [owner, name] = (r?.repo?.nameWithOwner ?? `/${r?.folder.split("/").pop() ?? ""}`).split("/");
+    const url = open ? (this.detail ?? open.item).url : r?.repo ? `${r.repo.url}/${this.tab === "issues" ? "issues" : "pulls"}` : null;
+    return h_flex().h(42).flex_none().pl(open ? 8 : 14).pr(8).gap(2).items_center().when(Boolean(open), (e) => e.border_b(1).border_color(t.border))
+      .when(Boolean(open), (e) => e.child(this.iconButton("back", "back", "Back to the list", t, (cx) => { this.open = this.detail = this.confirm = null; cx.notify(); }))
+        .child(div().flex_1().min_w(0).truncate().font_semibold().child(`${open.repo ?? ""}#${open.number}`)))
+      .when(!open, (e) => e.child(h_flex().flex_1().min_w(0).text_size(14).when(Boolean(owner), (e) => e.child(div().flex_none().text_color(t.muted).child(`${owner}/`))).child(div().min_w(0).truncate().font_semibold().child(name || "Pull requests")))
+        .when(Boolean(this.pinned), (e) => e.child(this.iconButton("change", "folder", "Pick another project", t, (cx) => this.setPin(null, cx)))))
+      .when(Boolean(open), (e) => e.child(this.iconButton("copy", this.copied ? "check" : "link", "Copy link", t, (cx) => {
+        cx.write_to_clipboard(url); this.copied = true; cx.notify(); cx.timer.after(1500, (cx) => { this.copied = false; cx.notify(); });
+      })))
+      .when(Boolean(url), (e) => e.child(this.iconButton("web", "external", "Open on GitHub", t, (cx) => cx.open_url(url))))
+      .child(this.iconButton("refresh", "refresh", "Refresh", t, (cx) => {
+        if (r) { this.load(r, cx, true); if (!r.reading) this.readTrees(r, cx); } else { this.where = null; this.tick(cx); }
+        if (!this.inboxLoading) this.loadInbox(cx);
+      }, Boolean(r?.loading || this.inboxLoading)));
+  }
+
+  tabs(t) {
+    const waiting = GROUPS.reduce((n, [id]) => n + (this.inbox?.[id]?.length ?? 0), 0), r = this.r;
+    const counts = { prs: r?.repo ? r.prs.length : "", issues: r?.repo?.issues?.totalCount ?? "", foryou: this.inbox ? waiting : "" };
+    return h_flex().h(38).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border).children(Object.entries(NAMES).map(([id, label]) => {
+      const on = this.tab === id;
+      return Button.new(`tab-${id}`).h(26).px(9).gap(6).flex().flex_none().items_center().rounded(6).cursor_pointer().text_size(12).font_medium().bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { this.tab = id; localStorage.setItem("tab", id); this.tick(cx); cx.notify(); }).child(label).child(div().text_size(11).text_color(t.muted).child(String(counts[id])));
+    }));
+  }
+
+  // The toggle opened this copy: give back what it has past its width of the half a split takes.
+  fit(size) {
+    if (!shared("prs.fit") || !props()?.pane) return;
+    if (Date.now() - shared("prs.fit") < 5000 && size.width / settings().zoom > WIDTH + 40) run("pane.resize", { direction: "right", pane: props().pane, px: Math.round(size.width / settings().zoom - WIDTH) });
+    setShared("prs.fit", null);
+  }
+
+  render(cx) {
+    if (this.menu) return this.menuView();
+    if (this.visible()) this.locate(cx);
+    const t = theme(), r = this.r;
+    this.byTree = r ? this.spacesByTree() : new Map();
+    return v_flex().id("prs").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).on_size_change((size) => this.fit(size))
+      .child(this.header(t))
+      .when(Boolean(this.open), (e) => e.child(this.detailView(t)))
+      .when(!this.open, (e) => e.child(this.tabs(t)).child(this.tab === "foryou" ? this.forYou(t)
+        : r === undefined ? div().p(16).text_color(t.muted).child("Loading") : r === null ? this.picker(t) : this.tab === "issues" ? this.issueList(r, t) : this.prList(r, t)));
+  }
+}
