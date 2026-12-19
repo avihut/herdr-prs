@@ -47,7 +47,7 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 - `daft list` takes seconds in a large repository. Show git's list at once and add the facts when they come. Write `--columns=-pr` with the equals sign.
 - A hidden pane's timers keep running. Check that the pane's tab is the shown one before calling GitHub.
 - A click in the pane moves the focus to it, and it has no folder. Keep the last terminal's, or the list jumps to another repository.
-- `herdr-app check` draws only the first frame, so `scripts/check.js` draws each state with made-up data.
+- `herdr-app check` draws only the first frame, so `scripts/check.js` draws each state with made-up data, six at a time: a frame has a time limit.
 - Limits: the 50 newest of each list, 20,000 characters of a description or comment.
 
 ## Done when
