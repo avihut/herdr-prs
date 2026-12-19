@@ -6,7 +6,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "gpui-base";
-import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, window, openOverlay, closeOverlay } from "herdr";
+import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, window, home, openOverlay, closeOverlay } from "herdr";
 import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut } from "./lib.js";
 
 const MOD = "prs", WIDTH = 496;
@@ -132,9 +132,9 @@ export default class Prs extends View {
         if (slow) { r.repo = await this.gh(r, ["repo", "view", "--json", REPO]); r.slowAt = Date.now(); }
         const list = (kind, state, fields) => this.gh(r, [kind, "list", "-R", r.repo.nameWithOwner, "--state", state, "--limit", String(LIMIT), "--json", fields]);
         await Promise.all([
-          list("pr", "open", OPEN).then((prs) => { r.prs = prs.map((pr) => ({ ...pr, checks: checks(pr.statusCheckRollup) })); cx.notify(); }),
+          list("pr", "open", OPEN).then((prs) => { r.prs = prs.map((pr) => ({ ...pr, checks: checks(pr.statusCheckRollup) })); r.listed = true; cx.notify(); }),
           slow && list("pr", "closed", "number,title,state,author,headRefName,url,mergedAt,closedAt").then((closed) => { r.closed = closed.map((pr) => ({ ...pr, updatedAt: pr.mergedAt || pr.closedAt })); }),
-          slow && list("issue", "open", "number,title,author,labels,updatedAt,url,state").then((issues) => { r.issues = issues; r.issuesError = null; }, (e) => { r.issuesError = explain(e).body; }),
+          slow && list("issue", "open", "number,title,author,labels,updatedAt,url,state").then((issues) => { r.issues = issues; r.issuesListed = true; r.issuesError = null; }, (e) => { r.issuesError = explain(e).body; }),
         ]);
         r.error = null;
         if (this.r === r && this.open && !this.open.repo) await this.read(r, this.open);
@@ -164,7 +164,7 @@ export default class Prs extends View {
   }
 
   async loadProjects(on) {
-    try { this.projects = JSON.parse(await this.call(on, "daft", ["repo", "list", "--format", "json"])).filter((p) => !p.removed_at); }
+    try { this.projects = JSON.parse(await this.call(on, "daft", ["repo", "list", "--format", "json"])).filter((p) => !p.removed_at && p.worktrees); } // none: its folder is gone
     catch { this.projects = []; }
   }
 
@@ -402,7 +402,7 @@ export default class Prs extends View {
     const rank = (w) => (w === here ? 0 : this.spacesOn(w).length ? 1 : 2);
     const trees = r.trees.filter((w) => !taken.has(w) && !w.facts?.is_default_branch && (!r.repo || w.branch !== r.repo.defaultBranchRef.name)).map((w) => [rank(w), w]).sort((a, b) => a[0] - b[0]).map(([, w]) => w);
     const running = others.filter((pr) => overall(pr.checks) === "pending").length, failing = others.filter((pr) => overall(pr.checks) === "fail").length;
-    const loading = !r.repo && !r.error;
+    const loading = !r.listed && !r.error; // an empty list that never arrived isn't "none"
     return v_flex().id("prs-list").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6).gap(2)
       .when(Boolean(r.error), (e) => e.child(this.message(r.error, t)))
       .when(Boolean(mine), (e) => e.child(this.heading("This worktree", "", t)).child(this.prRow(r, mine, t)).child(div().h(8).flex_none()))
@@ -445,7 +445,7 @@ export default class Prs extends View {
     return v_flex().id("prs-issues").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6)
       .when(Boolean(r.error), (e) => e.child(this.message(r.error, t)))
       .children(r.issues.map((it) => this.itemRow("issues", it, t, "issue")))
-      .when(!r.error && !r.issues.length, (e) => e.child(div().p(8).text_color(t.muted).child(r.issuesError ?? (r.repo ? "No open issues" : "Loading issues"))))
+      .when(!r.error && !r.issues.length, (e) => e.child(div().p(8).text_color(t.muted).child(r.issuesError ?? (r.issuesListed ? "No open issues" : "Loading issues"))))
       .when(r.issues.length >= LIMIT, (e) => e.child(div().p(8).text_size(11.5).text_color(t.muted).child(`The ${LIMIT} newest`)));
   }
 
@@ -533,7 +533,7 @@ export default class Prs extends View {
 
   // A space whose terminals aren't in a repository: pick the one it is for.
   picker(t) {
-    const all = this.matching(), { cwd } = this.last ?? {};
+    const all = this.matching(), cwd = this.last?.cwd?.replace(home(), "~");
     if (!this.projects?.length) return this.message({ title: "Not in a repository", body: "Focus a terminal inside a repository to see its pull requests." }, t).p(16);
     return v_flex().id("prs-picker").flex_1().min_h(0).on_key_down((e, cx) => {
       if (!all.length || (e.key !== "down" && e.key !== "up")) return;
@@ -591,7 +591,7 @@ export default class Prs extends View {
 
   tabs(t) {
     const waiting = GROUPS.reduce((n, [id]) => n + (this.inbox?.[id]?.length ?? 0), 0), r = this.r;
-    const counts = { prs: r?.repo ? r.prs.length : "", issues: r?.repo?.issues?.totalCount ?? "", foryou: this.inbox ? waiting : "" };
+    const counts = { prs: r?.listed ? r.prs.length : "", issues: r?.repo?.issues?.totalCount ?? "", foryou: this.inbox ? waiting : "" };
     return h_flex().h(38).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border).children(Object.entries(NAMES).map(([id, label]) => {
       const on = this.tab === id;
       return Button.new(`tab-${id}`).h(26).px(9).gap(6).flex().flex_none().items_center().rounded(6).cursor_pointer().text_size(12).font_medium().bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
@@ -602,6 +602,7 @@ export default class Prs extends View {
   // The toggle opened this copy: give back what it has past its width of the half a split takes.
   fit(size) {
     if (!shared("prs.fit") || !props()?.pane) return;
+    run("pane.rename", { pane: props().pane, name: "Pull requests" });
     if (Date.now() - shared("prs.fit") < 5000 && size.width / settings().zoom > WIDTH + 40) run("pane.resize", { direction: "right", pane: props().pane, px: Math.round(size.width / settings().zoom - WIDTH) });
     setShared("prs.fit", null);
   }

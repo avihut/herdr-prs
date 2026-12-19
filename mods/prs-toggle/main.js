@@ -7,11 +7,12 @@ export default class PrsToggle extends View {
   init() {
     const overlay = props()?.overlay;
     if (!overlay) return; // herdr-app check
-    const tab = focused()?.tab, open = panes().find((p) => p.tab === tab && p.mod === "prs");
+    const { tab, pane } = focused() ?? {}, open = panes().find((p) => p.tab === tab && p.mod === "prs");
     if (open) run("pane.close", { pane: open.pane });
     else {
       setShared("prs.fit", Date.now()); // a split takes half the tab: the new pane narrows itself
       run("pane.split", { direction: "right", mod: "prs" });
+      if (pane) run("pane.focus", { pane }); // nothing in it is typed: leave the keyboard in the terminal
     }
     closeOverlay(overlay);
   }

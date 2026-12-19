@@ -23,12 +23,13 @@ const tree = (branch) => `worktree /code/app/${branch}\nHEAD 1\nbranch refs/head
 const porcelain = ["worktree /code/app\nbare", tree("main"), tree("feat/login"), tree("feat/search"), tree("old/idea"), "worktree /code/app/sandbox\nHEAD 1\ndetached"].join("\n\n");
 const facts = [fact("main"), fact("feat/login"), fact("feat/search", { unstaged: 13, remote_ahead: null, ahead: 0 }), fact("old/idea")];
 const repo = { nameWithOwner: "me/app", url: "https://github.com/me/app", defaultBranchRef: { name: "main" }, viewerPermission: "ADMIN", deleteBranchOnMerge: false, squashMergeAllowed: true, mergeCommitAllowed: true, rebaseMergeAllowed: true, issues: { totalCount: 101 } };
-const make = (more) => ({ folder: "/code/app", on: null, repo, prs: [login, failing, draft], closed: [], issues: [issue], trees: worktrees(porcelain, facts), facts, daft: true, expanded: new Set([8, 9]), all: new Set([8]), next: Infinity, slowAt: 0, treesNext: Infinity, ...more });
+const make = (more) => ({ folder: "/code/app", on: null, repo, prs: [login, failing, draft], closed: [], issues: [issue], trees: worktrees(porcelain, facts), facts, daft: true, expanded: new Set([8, 9]), all: new Set([8]), next: Infinity, slowAt: 0, treesNext: Infinity, listed: true, issuesListed: true, ...more });
 const read = (v, item, more) => { v.open = { kind: "prs", number: item.number, item }; v.detail = { ...item, body: "## Why\n\nBecause.", createdAt: item.updatedAt, changedFiles: 3, labels: issue.labels, comments: [{ author: null, createdAt: item.updatedAt, body: "Nice" }], reviews: [{ author: { login: "ana" }, state: "APPROVED", submittedAt: item.updatedAt, body: "Good" }], ...more }; };
 
 export const states = {
   loading: (v) => { v.r = undefined; },
-  first: (v) => { v.r = make({ repo: null, prs: [], issues: [], trees: [], facts: [] }); },
+  first: (v) => { v.r = make({ repo: null, prs: [], issues: [], trees: [], facts: [], listed: false }); },
+  listing: (v) => { v.r = make({ prs: [], listed: false }); },
   list: (v) => { v.r = make({ closed: [{ ...login, number: 2, state: "MERGED", mergedAt: login.updatedAt, headRefName: "old/idea" }], showClosed: true }); v.notes = { 8: "daft isn't installed here." }; },
   noPrs: (v) => { v.r = make({ prs: [] }); },
   noDaft: (v) => { v.r = make({ prs: [], trees: worktrees(porcelain), facts: [], daft: false }); },
