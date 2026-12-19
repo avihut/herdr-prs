@@ -1,10 +1,10 @@
 # Origin for Herdr
 
-![The pane on a repository with a failing pull request](preview.png)
+![The pane on a repository with two open pull requests](preview.png)
 
 A [Herdr](https://herdr.dev) pane for what's on GitHub beside what's in your terminals: the pull requests of the repository you're working in with their checks and worktrees, its issues, and what waits for you. It's built for [daft](https://github.com/avihut/daft), where a repository is a folder of worktrees: every worktree shows the same list, and so does the repository's root folder, which isn't a checkout itself.
 
-- **Pull requests.** The one for the worktree you're in comes first. Click one to see its checks, failures on top, each with its time and a link to its log. **Read** opens the description, reviews and comments.
+- **Pull requests.** The one for the worktree you're in comes first. Each has its labels. Click one to see its checks, failures on top, each with its time and a link to its log. **Read** opens the description, reviews and comments.
 - **Worktrees without a PR**, with uncommitted files, commits ahead and behind, and the spaces open in each. Click a space's avatar to go there.
 - **Open in a worktree** checks a pull request out with `daft go pr:<number>`, which runs the repository's setup hooks if you've trusted them, then opens a space there. It works for pull requests from forks.
 - **Merge, change the base, mark as ready.** Each one asks first. After a merge it can also remove the worktree and delete the branch.

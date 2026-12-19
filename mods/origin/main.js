@@ -16,8 +16,8 @@ const BODY = 20000; // characters of a description or comment drawn
 const TIMEOUT = 30000, HOOKS = 600000; // daft runs a repository's setup hooks, which install things
 const RUNNING = 15000, IDLE = 60000, SLOW = 120000; // reload after: checks running, nothing running, the rest
 const REPO = "nameWithOwner,url,defaultBranchRef,viewerPermission,deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed,issues";
-const OPEN = "number,title,author,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,url,updatedAt,additions,deletions,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup";
-const READ = { prs: `${OPEN},body,createdAt,changedFiles,comments,reviews,labels`, issues: "number,title,body,author,state,createdAt,updatedAt,labels,comments,url" };
+const OPEN = "number,title,author,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,url,updatedAt,additions,deletions,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,labels";
+const READ = { prs: `${OPEN},body,createdAt,changedFiles,comments,reviews`, issues: "number,title,body,author,state,createdAt,updatedAt,labels,comments,url" };
 const NAMES = { prs: "Pull requests", issues: "Issues", foryou: "For you" };
 const REVIEW = { APPROVED: ["Approved", "ansi2"], CHANGES_REQUESTED: ["Changes requested", "ansi1"], REVIEW_REQUIRED: ["Review required", "muted"] };
 
@@ -161,7 +161,7 @@ export default class Origin extends View {
         const list = (kind, state, fields) => this.gh(r, [kind, "list", "-R", r.repo.nameWithOwner, "--state", state, "--limit", String(LIMIT), "--json", fields]);
         await Promise.all([
           list("pr", "open", OPEN).then((prs) => { r.prs = prs.map((pr) => ({ ...pr, checks: checks(pr.statusCheckRollup) })); r.listed = true; cx.notify(); }),
-          slow && list("pr", "closed", "number,title,state,author,headRefName,url,mergedAt,closedAt").then((closed) => { r.closedListed = true; r.closed = closed.map((pr) => ({ ...pr, updatedAt: pr.mergedAt || pr.closedAt })); }),
+          slow && list("pr", "closed", "number,title,state,author,headRefName,url,mergedAt,closedAt,labels").then((closed) => { r.closedListed = true; r.closed = closed.map((pr) => ({ ...pr, updatedAt: pr.mergedAt || pr.closedAt })); }),
           slow && list("issue", "open", "number,title,author,labels,updatedAt,url,state").then((issues) => { r.issues = issues; r.issuesListed = true; r.issuesError = null; }, (e) => { r.issuesError = explain(e).body; }),
         ]);
         r.error = null;
@@ -427,9 +427,9 @@ export default class Origin extends View {
         .child(div().pt(1).flex_none().child(this.stateIcon(overall(pr.checks), t, 16)))
         .child(v_flex().flex_1().min_w(0).gap(3)
           .child(div().font_medium().child(pr.title))
-          .child(h_flex().flex_wrap().gap(8).text_size(11.5).text_color(t.muted).child(`#${pr.number}`).child(login(pr.author)).child(ago(pr.updatedAt)).children(this.changes(pr, t))
+          .child(h_flex().flex_wrap().gap(8).items_center().text_size(11.5).text_color(t.muted).child(`#${pr.number}`).child(login(pr.author)).child(ago(pr.updatedAt)).children(this.changes(pr, t))
             .when(pr.isDraft, (e) => e.child("Draft")).when(Boolean(review) && pr.reviewDecision !== "REVIEW_REQUIRED", (e) => e.child(div().text_color(t[review[1]]).child(review[0])))
-            .when(pr.baseRefName !== r.repo.defaultBranchRef.name, (e) => e.child(`into ${pr.baseRefName}`))))
+            .when(pr.baseRefName !== r.repo.defaultBranchRef.name, (e) => e.child(`into ${pr.baseRefName}`)).children(this.labels(pr.labels, t, open ? Infinity : 2))))
         .child(div().pt(2).flex_none().child(icon(open ? "chevron-down" : "chevron-right", 13, t.muted))))
       .when(open, (e) => e
         .child(v_flex().pl(32).pr(8).pb(7).child(this.checkRows(pr, t)))
@@ -491,8 +491,10 @@ export default class Origin extends View {
       .child(div().size(6).flex_none().rounded(3).bg(`#${l.color || "888888"}`)).child(div().max_w(96).truncate().child(l.name));
   }
 
+  labels(list = [], t, most = 2) { return [...list.slice(0, most).map((l) => this.label(l, t)), ...(list.length > most ? [`+${list.length - most}`] : [])]; }
+
   itemRow(kind, it, t, group) {
-    const [, color, name] = this.stateOf(kind, it, t), labels = it.labels ?? [], fresh = it.repo && this.unread.has(`${it.repo}#${it.number}`), review = REVIEW[it.reviewDecision];
+    const [, color, name] = this.stateOf(kind, it, t), fresh = it.repo && this.unread.has(`${it.repo}#${it.number}`), review = REVIEW[it.reviewDecision];
     return h_flex().id(`${group}-${it.url}`).flex_none().px(8).py(7).gap(10).items_start().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.pick(kind, it, cx)).on_mouse_down("right", (_e, cx) => this.menuFor(it, cx))
       .child(div().pt(1).flex_none().child(it.rollup && it.rollup !== "none" ? this.stateIcon(it.rollup, t, 15) : icon(name, 15, color)))
@@ -500,7 +502,7 @@ export default class Origin extends View {
         .child(h_flex().min_w(0).gap(7).items_center().child(div().min_w(0).truncate().child(it.title)).when(Boolean(fresh), (e) => e.child(div().id(`new-${it.url}`).size(7).flex_none().rounded(4).bg(t.accent).tooltip("Unread on GitHub"))))
         .child(h_flex().flex_wrap().gap(8).items_center().text_size(11.5).text_color(t.muted).child(`${it.repo ?? ""}#${it.number}`).child(login(it.author)).child(ago(it.updatedAt))
           .when(Boolean(review) && it.reviewDecision !== "REVIEW_REQUIRED", (e) => e.child(div().text_color(t[review[1]]).child(review[0])))
-          .children(labels.slice(0, 2).map((l) => this.label(l, t))).when(labels.length > 2, (e) => e.child(`+${labels.length - 2}`))));
+          .children(this.labels(it.labels, t))));
   }
 
   issueList(r, t) {

@@ -14,10 +14,10 @@ const pr = (number, title, headRefName, more = {}, rollup = [run("build", "SUCCE
   number, title, headRefName, headRefOid: "abc", baseRefName: "main", author: { login: "app/robot" }, state: "OPEN", isDraft: false, isCrossRepository: false, url: `https://github.com/me/app/pull/${number}`,
   updatedAt: "2026-01-01T00:00:00Z", additions: 10, deletions: 2, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", checks: checks(rollup), ...more,
 });
-const login = pr(7, "Say why a sign-in failed, with a title long enough to need a second line in the pane", "feat/login");
-const failing = pr(8, "Update the parser", "deps/parser", { mergeStateStatus: "BLOCKED" }, [run("lint", "FAILURE"), run("build", "", "IN_PROGRESS"), run("test", "SUCCESS")]);
-const draft = pr(9, "Try another layout", "feat/layout", { isDraft: true, baseRefName: "feat/login", reviewDecision: "CHANGES_REQUESTED", isCrossRepository: true }, []);
 const issue = { number: 3, title: "The list is empty", author: null, state: "OPEN", labels: [{ name: "bug", color: "d73a4a" }, { name: "one" }, { name: "two" }], updatedAt: "2026-01-01T00:00:00Z", url: "https://github.com/me/app/issues/3" };
+const login = pr(7, "Say why a sign-in failed, with a title long enough to need a second line in the pane", "feat/login", { labels: issue.labels });
+const failing = pr(8, "Update the parser", "deps/parser", { mergeStateStatus: "BLOCKED" }, [run("lint", "FAILURE"), run("build", "", "IN_PROGRESS"), run("test", "SUCCESS")]);
+const draft = pr(9, "Try another layout", "feat/layout", { isDraft: true, baseRefName: "feat/login", reviewDecision: "CHANGES_REQUESTED", isCrossRepository: true, labels: issue.labels }, []);
 const fact = (name, more) => ({ kind: "worktree", name, is_default_branch: name === "main", ahead: 2, behind: 1, staged: 0, unstaged: 0, untracked: 0, conflicted: 0, remote_ahead: 0, last_commit_age: "2w", ...more });
 const tree = (branch) => `worktree /code/app/${branch}\nHEAD 1\nbranch refs/heads/${branch}`;
 const porcelain = ["worktree /code/app\nbare", tree("main"), tree("feat/login"), tree("feat/search"), tree("old/idea"), "worktree /code/app/sandbox\nHEAD 1\ndetached"].join("\n\n");

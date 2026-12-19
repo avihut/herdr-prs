@@ -12,8 +12,8 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 2. **Tabs, 38px.** Pull requests, Issues and For you, 26px high, the shown one on `selected`. Each count sits in a 16px pill of `foreground` at 12%. Over the projects there are two: Projects and For you.
 3. **The list.**
    - **This worktree**: its pull request, expanded the first time.
-   - **Open**, with a count, and how many are failing and running at the right. A row has a 16px status icon (red cross, turning ring, green tick, or the pull request glyph without checks), the title on as many lines as it needs, then number, author, age, and lines added and removed.
-   - Expanded, a row becomes a card: the failing and running checks with their times, one line for the rest ("12 passed, 3 skipped") that opens them, and a row of buttons.
+   - **Open**, with a count, and how many are failing and running at the right. A row has a 16px status icon (red cross, turning ring, green tick, or the pull request glyph without checks), the title on as many lines as it needs, then number, author, age, lines added and removed, and two of its labels, `+1` for the rest.
+   - Expanded, a row becomes a card: all its labels, the failing and running checks with their times, one line for the rest ("12 passed, 3 skipped") that opens them, and a row of buttons.
    - **Worktrees without a PR**: the branch, then uncommitted files in orange, commits ahead and behind, whether it's pushed, and the age of the last commit. At the right, the spaces open in it as 18px avatars with a status mark, or **Open**.
    - **Closed and merged**, folded.
 4. **One pull request.** Its number in the header, with copy link. The title at 17px, its state, author, files and lines, then a card with three parts: the branch and its base, the worktree, and the checks. Below it the description and the conversation as Markdown. A bar at the bottom says whether it can be merged and has the button.
