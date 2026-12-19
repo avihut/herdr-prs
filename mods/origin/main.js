@@ -1,5 +1,5 @@
-// The pull requests of the repository the focused terminal is in, with their
-// checks and their worktrees, beside its issues and what waits for you on GitHub.
+// What is at the origin of the repository the focused terminal is in: its pull requests with their
+// checks and worktrees, its issues, your other projects, and what waits for you on GitHub.
 // Every worktree of a repository shows the same list, and so does its bare root.
 // Reads with `gh`, `git` and `daft`; the only writes are the ones `confirmView` asks about.
 // Role "menu" (props { role: "menu", url }) is a row's right-click menu.
@@ -7,9 +7,9 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "gpui-base";
 import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, home, openOverlay, closeOverlay } from "herdr";
-import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut } from "./lib.js";
+import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step } from "./lib.js";
 
-const MOD = "prs", WIDTH = 496;
+const MOD = "origin", WIDTH = 496;
 const LIMIT = 50; // rows asked of each list
 const BODY = 20000; // characters of a description or comment drawn
 const TIMEOUT = 30000, HOOKS = 600000; // daft runs a repository's setup hooks, which install things
@@ -45,7 +45,7 @@ function explain(e) {
   return { title: "Couldn't load from GitHub", body: line.slice(0, 300) };
 }
 
-export default class Prs extends View {
+export default class Origin extends View {
   init(_props, cx) {
     const start = props() ?? {};
     this.menu = start.role === "menu";
@@ -53,12 +53,14 @@ export default class Prs extends View {
     this.tab = NAMES[localStorage.getItem("tab")] ? localStorage.getItem("tab") : "prs";
     this.pins = JSON.parse(localStorage.getItem("pins") ?? "{}"); // space -> the repository picked for it
     this.repos = new Map(); this.found = new Map();
-    this.r = undefined; // undefined: looking, null: not in a repository
-    this.open = this.detail = this.detailError = this.confirm = this.busy = this.projects = null;
+    this.natural = this.r = undefined; // the terminal's repository and the one shown. undefined: looking, null: not in one
+    this.all = false; // the projects are shown, to pick one
+    this.trail = { past: [], future: [] };
+    this.open = this.detail = this.detailError = this.confirm = this.busy = this.projects = null; this.projectsAt = 0;
     this.notes = {}; this.inbox = null; this.inboxAt = 0; this.unread = new Set(); this.at = 0;
     this.query = InputState.new({ placeholder: "Find a project" });
     this.query.on("change", (_e, cx) => { this.at = 0; cx.notify(); });
-    this.query.on("submit", (_e, cx) => this.pin(this.matching()[this.at], cx));
+    this.query.on("submit", (_e, cx) => this.choose(this.matching()[this.at], cx));
     cx.timer.every(3000, (cx) => cx.notify()); // render starts what is due
   }
 
@@ -76,13 +78,21 @@ export default class Prs extends View {
   // cx.notify() before its first await: Herdr refuses that while drawing.
   tick(cx) {
     this.locate(cx);
-    const r = this.r, now = Date.now();
+    const r = this.r, now = Date.now(), { on } = this.last;
+    if ((this.all || r === null) && (this.projectsOn !== on || now - this.projectsAt > SLOW)) this.loadProjects(on, cx);
     if (r && !r.loading && now >= r.next) this.load(r, cx);
     if (r && !r.reading && now >= r.treesNext) this.readTrees(r, cx);
     if (!this.inboxLoading && now - this.inboxAt > (this.tab === "foryou" ? SLOW : HOOKS)) this.loadInbox(cx);
   }
 
-  // Finds the repository of the folder looked at. Another worktree of the same one changes nothing.
+  repo(on, folder) {
+    const key = JSON.stringify([on, folder]);
+    if (!this.repos.has(key)) this.repos.set(key, { folder, on, repo: null, prs: [], closed: [], issues: [], trees: [], facts: [], expanded: new Set(), all: new Set(), next: 0, slowAt: 0, treesNext: 0 });
+    return this.repos.get(key);
+  }
+
+  // Finds the repository of the terminal looked at. Another worktree of the same one changes nothing,
+  // and neither does a project picked by hand until the terminal is in another repository.
   locate(cx) {
     const { cwd, on, space } = this.place(), where = JSON.stringify([cwd, on, this.pins[space] ?? null]);
     if (where === this.where) return;
@@ -97,15 +107,30 @@ export default class Prs extends View {
         if (at) this.found.set(where, at);
       }
       if (this.where !== where) return;
-      const key = JSON.stringify([on, at?.folder]);
-      if (at && !this.repos.has(key)) this.repos.set(key, { folder: at.folder, on, repo: null, prs: [], closed: [], issues: [], trees: [], facts: [], expanded: new Set(), all: new Set(), next: 0, slowAt: 0, treesNext: 0 });
-      const r = at ? this.repos.get(key) : null;
-      if (r !== this.r) { this.r = r; this.confirm = null; if (!this.open?.repo) this.open = this.detail = null; }
+      const natural = at ? this.repo(on, at.folder) : null;
       this.pinned = Boolean(at?.pinned);
-      if (!r) await this.loadProjects(on);
+      if (natural !== this.natural && natural !== this.r) {
+        this.trail = { past: [], future: [] };
+        this.show({ tab: this.tab, all: false, r: natural, ...(this.open?.repo ? { open: this.open, detail: this.detail } : { open: null, detail: null }) });
+      }
+      this.natural = natural;
       cx.notify();
     });
   }
+
+  // ---- where you are in the pane, and back and forward through it
+
+  here() { return { tab: this.tab, all: this.all || this.r === null, r: this.r, open: this.open, detail: this.detail }; }
+  show(view) { Object.assign(this, view); this.detailError = this.confirm = null; this.more = false; }
+  go(view, cx) { visit(this.trail, this.here()); this.show({ ...this.here(), ...view }); cx.notify(); }
+  travel(to, cx) {
+    const view = step(this.trail, this.here(), to);
+    if (!view) return;
+    this.show(view);
+    if (view.open) this.reread(cx);
+    cx.notify();
+  }
+  reread(cx) { const { r, open } = this; cx.spawn(async (cx) => { await this.read(r, open); cx.notify(); }); }
 
   // Runs a program on the repository's machine and gives what it printed, or rejects with why it failed.
   async call(on, program, args, options) {
@@ -127,7 +152,7 @@ export default class Prs extends View {
         const list = (kind, state, fields) => this.gh(r, [kind, "list", "-R", r.repo.nameWithOwner, "--state", state, "--limit", String(LIMIT), "--json", fields]);
         await Promise.all([
           list("pr", "open", OPEN).then((prs) => { r.prs = prs.map((pr) => ({ ...pr, checks: checks(pr.statusCheckRollup) })); r.listed = true; cx.notify(); }),
-          slow && list("pr", "closed", "number,title,state,author,headRefName,url,mergedAt,closedAt").then((closed) => { r.closed = closed.map((pr) => ({ ...pr, updatedAt: pr.mergedAt || pr.closedAt })); }),
+          slow && list("pr", "closed", "number,title,state,author,headRefName,url,mergedAt,closedAt").then((closed) => { r.closedListed = true; r.closed = closed.map((pr) => ({ ...pr, updatedAt: pr.mergedAt || pr.closedAt })); }),
           slow && list("issue", "open", "number,title,author,labels,updatedAt,url,state").then((issues) => { r.issues = issues; r.issuesListed = true; r.issuesError = null; }, (e) => { r.issuesError = explain(e).body; }),
         ]);
         r.error = null;
@@ -156,9 +181,15 @@ export default class Prs extends View {
     });
   }
 
-  async loadProjects(on) {
-    try { this.projects = JSON.parse(await this.call(on, "daft", ["repo", "list", "--format", "json"])).filter((p) => !p.removed_at && p.worktrees); } // none: its folder is gone
-    catch { this.projects = []; }
+  loadProjects(on, cx) {
+    if (this.projectsOn !== on) this.projects = null;
+    this.projectsOn = on; this.projectsAt = Date.now();
+    cx.spawn(async (cx) => {
+      let found = null;
+      try { found = JSON.parse(await this.call(on, "daft", ["repo", "list", "--format", "json"])).filter((p) => !p.removed_at && p.worktrees); } catch {} // no worktrees: it's gone from the disk
+      if (this.projectsOn === on) this.projects = found ?? this.projects ?? [];
+      cx.notify();
+    });
   }
 
   loadInbox(cx) {
@@ -190,10 +221,10 @@ export default class Prs extends View {
 
   pick(kind, item, cx, confirm = null) {
     // An item from "For you" keeps its own repository, unless that is the one shown.
-    const open = { kind, number: item.number, item, repo: item.repo === this.r?.repo?.nameWithOwner ? undefined : item.repo }, r = this.r;
-    this.open = open; this.detail = this.detailError = null; this.confirm = confirm;
-    cx.spawn(async (cx) => { await this.read(r, open); cx.notify(); });
-    cx.notify();
+    const open = { kind, number: item.number, item, repo: item.repo === this.r?.repo?.nameWithOwner ? undefined : item.repo };
+    this.go({ open, detail: null }, cx);
+    this.confirm = confirm;
+    this.reread(cx);
   }
 
   matching() {
@@ -201,15 +232,15 @@ export default class Prs extends View {
     return (this.projects ?? []).filter((p) => p.name.toLowerCase().includes(text));
   }
 
-  pin(project, cx) {
+  // A space whose terminals aren't in a repository remembers the project. Elsewhere it's a look at another one.
+  choose(project, cx) {
     if (!project) return;
-    this.setPin(project.path, cx); this.query.set_value(""); this.query.blur();
-  }
-  setPin(path, cx) {
-    const { space } = this.place();
-    if (path) this.pins[space] = path; else delete this.pins[space];
-    localStorage.setItem("pins", JSON.stringify(this.pins));
-    cx.notify();
+    if (this.natural === null || this.pinned) {
+      this.pins[this.place().space] = project.path;
+      localStorage.setItem("pins", JSON.stringify(this.pins));
+    }
+    this.query.set_value(""); this.query.blur(); this.at = 0;
+    this.go({ all: false, open: null, detail: null, r: this.repo(this.projectsOn, project.path) }, cx);
   }
 
   // ---- actions
@@ -280,10 +311,22 @@ export default class Prs extends View {
       .child(label);
   }
 
-  iconButton(id, name, label, t, onClick, spin) {
+  iconButton(id, name, label, t, onClick, { spin, off } = {}) {
     const glyph = svg(`mods/${MOD}/${name}.svg`).size(14);
-    return Button.new(id).size(26).flex().flex_none().items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted).accessibility_label(label).tooltip(label)
-      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(spin ? glyph.spin(900) : glyph);
+    return Button.new(id).size(26).flex().flex_none().items_center().justify_center().rounded(6).text_color(off ? t.border : t.muted).accessibility_label(label).tooltip(label).disabled(Boolean(off))
+      .when(!off, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })).child(spin ? glyph.spin(900) : glyph);
+  }
+
+  // Stands in for text that is on its way, in the place and size the text will have.
+  bar(width, t, height = 9) { return div().w(width).max_w("100%").h(height).rounded(4).bg(`${t.foreground}26`).loop("opacity", { from: 0.35, to: 1, period: 1600 }); }
+  waiting(what, t, rows = 4) {
+    return v_flex().id("waiting").accessibility_label(`Loading ${what}`).children([230, 290, 190, 260, 210, 270].slice(0, rows).map((width, i) => h_flex().px(8).py(9).gap(10).items_start()
+      .child(this.bar(15, t, 15).flex_none().rounded(8)).child(v_flex().flex_1().min_w(0).gap(9).pt(3).child(this.bar(width, t, 10)).child(this.bar(90 + (i % 3) * 30, t, 8)))));
+  }
+  // A count on its own surface. null: it's on its way.
+  pill(n, t) {
+    if (n === null) return this.bar(22, t, 16).flex_none().rounded(8);
+    return div().flex_none().h(16).min_w(16).px(5).flex().items_center().justify_center().rounded(8).bg(`${t.foreground}1f`).text_size(10.5).text_color(t.foreground).child(String(n));
   }
 
   stateIcon(state, t, size) {
@@ -335,15 +378,15 @@ export default class Prs extends View {
   next(r, pr, t, ask) {
     const why = blocker(pr), ways = methods(r.repo), id = `next-${pr.number}`;
     if (!canWrite(r.repo)) return [];
-    if (pr.isDraft) return [this.button(id, "Ready for review", t, { onClick: (cx) => ask(cx, { kind: "ready" }) })];
+    if (pr.isDraft) return [this.button(id, "Ready for review", t, { disabled: this.busy, onClick: (cx) => ask(cx, { kind: "ready" }) })];
     if (why || !ways.length) return [this.button(id, why ?? "Merging is off", t, { disabled: true })];
-    return [this.button(id, ways[0].label, t, { primary: true, onClick: (cx) => ask(cx, this.askMerge(r, pr, ways[0])) })];
+    return [this.button(id, ways[0].label, t, { primary: !this.busy, disabled: this.busy, onClick: (cx) => ask(cx, this.askMerge(r, pr, ways[0])) })];
   }
 
   worktreeButtons(r, pr, t) {
     const tree = treeFor(pr, r.trees);
     if (tree) return this.chips(tree, `tree-${pr.number}`, t);
-    return r.daft ? [this.button(`tree-${pr.number}`, "Open in a worktree", t, { onClick: (cx) => this.openTree(r, pr, cx) })] : [];
+    return r.daft ? [this.button(`tree-${pr.number}`, "Open in a worktree", t, { disabled: this.busy, onClick: (cx) => this.openTree(r, pr, cx) })] : [];
   }
 
   note(pr, t) {
@@ -384,7 +427,7 @@ export default class Prs extends View {
     return h_flex().id(`wt-${tree.path}`).flex_none().flex_wrap().px(8).py(7).gap(10).items_center()
       .child(h_flex().flex_1().min_w(170).gap(10).items_start().child(div().pt(1).flex_none().child(icon("branch", 15, t.muted)))
         .child(v_flex().flex_1().min_w(0).gap(3).child(div().font_family(mono()).text_size(12).child(tree.branch ?? tree.path.split("/").pop()))
-          .child(h_flex().flex_wrap().gap(8).text_size(11.5).text_color(t.muted).children(facts))))
+          .child(h_flex().flex_wrap().gap(8).text_size(11.5).text_color(t.muted).children(f || r.daft === false ? facts : [...facts, this.bar(150, t, 8).mt(4)]))))
       .child(h_flex().flex_none().gap(6).when(create, (e) => e.child(this.button(`create-${tree.path}`, "Create PR", t, { onClick: (cx) => cx.open_url(compareUrl(r.repo, tree.branch)) }))).children(this.chips(tree, `wt-${tree.path}`, t)));
   }
 
@@ -393,21 +436,23 @@ export default class Prs extends View {
     if (mine && r.seen !== mine.number) { r.seen = mine.number; r.expanded.add(mine.number); }
     const taken = new Set(r.prs.map((pr) => treeFor(pr, r.trees)).filter(Boolean));
     const rank = (w) => (w === here ? 0 : this.spacesOn(w).length ? 1 : 2);
-    const trees = r.trees.filter((w) => !taken.has(w) && !w.facts?.is_default_branch && (!r.repo || w.branch !== r.repo.defaultBranchRef.name)).map((w) => [rank(w), w]).sort((a, b) => a[0] - b[0]).map(([, w]) => w);
+    const known = r.repo || r.error || r.facts.length; // which branch is the default one
+    const trees = !known ? [] : r.trees.filter((w) => !taken.has(w) && !w.facts?.is_default_branch && (!r.repo || w.branch !== r.repo.defaultBranchRef.name)).map((w) => [rank(w), w]).sort((a, b) => a[0] - b[0]).map(([, w]) => w);
     const running = others.filter((pr) => overall(pr.checks) === "pending").length, failing = others.filter((pr) => overall(pr.checks) === "fail").length;
     const loading = !r.listed && !r.error; // an empty list that never arrived isn't "none"
-    return v_flex().id("prs-list").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6).gap(2)
+    return v_flex().id("origin-list").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6).gap(2)
       .when(Boolean(r.error), (e) => e.child(this.message(r.error, t)))
       .when(Boolean(mine), (e) => e.child(this.heading("This worktree", "", t)).child(this.prRow(r, mine, t)).child(div().h(8).flex_none()))
       .when(others.length > 0, (e) => e.child(this.heading("Open", others.length >= LIMIT ? `${LIMIT}+` : others.length, t, [
         ...(failing ? [div().text_color(red(t)).child(`${failing} failing`)] : []), ...(running ? [div().text_color(t.working).child(`${running} running`)] : [])])).children(others.map((pr) => this.prRow(r, pr, t))))
-      .when(loading || (!r.error && !r.prs.length), (e) => e.child(h_flex().h(40).px(8).gap(10).flex_none().items_center().text_color(t.muted).child(icon("pr", 15, t.muted)).child(loading ? "Loading pull requests" : "No open pull requests")))
+      .when(loading, (e) => e.child(this.waiting("pull requests", t)))
+      .when(!loading && !r.error && !r.prs.length, (e) => e.child(h_flex().h(40).px(8).gap(10).flex_none().items_center().text_color(t.muted).child(icon("pr", 15, t.muted)).child("No open pull requests")))
       .when(trees.length > 0, (e) => e.child(div().h(6).flex_none()).child(this.heading("Worktrees without a PR", trees.length, t)).children(trees.map((w) => this.treeRow(r, w, t))))
-      .when(r.closed.length > 0, (e) => e
-        .child(h_flex().id("prs-closed").mt(6).h(34).px(8).gap(6).flex_none().items_center().border_t(1).border_color(t.border).cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.text_color(t.foreground))
+      .when(r.closed.length > 0 || (r.listed && !r.closedListed && !r.error), (e) => e
+        .child(h_flex().id("origin-closed").mt(6).h(34).px(8).gap(6).flex_none().items_center().border_t(1).border_color(t.border).cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { r.showClosed = !r.showClosed; cx.notify(); })
-          .child(icon(r.showClosed ? "chevron-down" : "chevron-right", 12, t.muted)).child(div().font_medium().child("Closed and merged")).child(div().text_size(11).child(r.closed.length >= LIMIT ? `Last ${LIMIT}` : String(r.closed.length))))
-        .children(r.showClosed ? r.closed.map((pr) => this.itemRow("prs", pr, t, "closed")) : []));
+          .child(icon(r.showClosed ? "chevron-down" : "chevron-right", 12, t.muted)).child(div().font_medium().child("Closed and merged")).child(r.closedListed ? div().text_size(11).child(r.closed.length >= LIMIT ? `Last ${LIMIT}` : String(r.closed.length)) : this.bar(24, t, 8)))
+        .children(!r.showClosed ? [] : r.closedListed ? r.closed.map((pr) => this.itemRow("prs", pr, t, "closed")) : [this.waiting("closed pull requests", t, 3)]));
   }
 
   // ---- issues and "For you"
@@ -435,18 +480,18 @@ export default class Prs extends View {
   }
 
   issueList(r, t) {
-    return v_flex().id("prs-issues").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6)
+    return v_flex().id("origin-issues").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6)
       .when(Boolean(r.error), (e) => e.child(this.message(r.error, t)))
       .children(r.issues.map((it) => this.itemRow("issues", it, t, "issue")))
-      .when(!r.error && !r.issues.length, (e) => e.child(div().p(8).text_color(t.muted).child(r.issuesError ?? (r.issuesListed ? "No open issues" : "Loading issues"))))
+      .when(!r.error && !r.issues.length, (e) => e.child(r.issuesError || r.issuesListed ? div().p(8).text_color(t.muted).child(r.issuesError ?? "No open issues") : this.waiting("issues", t, 6)))
       .when(r.issues.length >= LIMIT, (e) => e.child(div().p(8).text_size(11.5).text_color(t.muted).child(`The ${LIMIT} newest`)));
   }
 
   forYou(t) {
     const groups = GROUPS.map(([id, title]) => [id, title, this.inbox?.[id] ?? []]).filter(([, , items]) => items.length);
-    return v_flex().id("prs-foryou").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6)
+    return v_flex().id("origin-foryou").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6)
       .when(Boolean(this.inboxError), (e) => e.child(this.message(this.inboxError, t)))
-      .when(!this.inboxError && !groups.length, (e) => e.child(div().p(8).text_color(t.muted).child(this.inbox ? "Nothing is waiting for you" : "Loading")))
+      .when(!this.inboxError && !groups.length, (e) => e.child(this.inbox ? div().p(8).text_color(t.muted).child("Nothing is waiting for you") : this.waiting("what waits for you", t, 6)))
       .children(groups.flatMap(([id, title, items]) => [this.heading(title, items.length >= LIMIT ? `${LIMIT}+` : items.length, t), ...items.map((it) => this.itemRow(it.kind, it, t, id))]));
   }
 
@@ -460,7 +505,7 @@ export default class Prs extends View {
     const line = (glyph, first) => h_flex().min_h(38).pl(11).pr(8).gap(9).items_center().when(!first, (e) => e.border_t(1).border_color(t.border)).child(glyph);
     const state = pr && d.checks ? overall(d.checks) : "none";
     return v_flex().flex_1().min_h(0)
-      .child(v_flex().id(`prs-detail-${d.url}`).flex_1().min_h(0).overflow_y_scrollbar().p(16).gap(12)
+      .child(v_flex().id(`origin-detail-${d.url}`).flex_1().min_h(0).overflow_y_scrollbar().p(16).gap(12)
         .child(div().text_size(17).font_semibold().child(d.title))
         .child(h_flex().flex_wrap().gap(10).items_center().text_size(12).text_color(t.muted)
           .child(h_flex().flex_none().gap(5).items_center().font_medium().text_color(color).child(icon(name, 13, color)).child(word))
@@ -468,11 +513,13 @@ export default class Prs extends View {
           .when(Boolean(review), (e) => e.child(div().text_color(t[review[1]]).child(review[0]))).children((d.labels ?? []).map((l) => this.label(l, t))))
         .when(pr && Boolean(this.detail), (e) => e.child(v_flex().flex_none().rounded(9).border_1().border_color(t.border).text_size(12.5)
           .child(line(icon("branch", 14, t.muted), true).child(div().flex_1().min_w(0).truncate().font_family(mono()).text_size(12).child(d.headRefName)).child(div().flex_none().text_color(t.muted).child("into")).child(div().flex_none().max_w(160).truncate().font_family(mono()).text_size(12).child(d.baseRefName)))
-          .when(local && d.state === "OPEN" && (Boolean(tree) || Boolean(r.daft)), (e) => e.child(line(icon("folder", 14, t.muted))
+          .when(local && d.state === "OPEN" && (Boolean(tree) || Boolean(r.daft)), (e) => e.child(line(icon("worktree", 14, t.muted))
             .child(div().flex_1().min_w(0).child(!tree ? "Not in a worktree" : files === null ? "In a worktree" : files ? `In a worktree, ${plural(files, "file")} uncommitted` : "In a worktree, nothing uncommitted")).children(this.worktreeButtons(r, d, t))))
           .when(local, (e) => e.child(v_flex().px(7).py(6).border_t(1).border_color(t.border).child(this.checkRows(d, t))))
           .when(!local && state !== "none", (e) => e.child(line(this.stateIcon(state, t, 14)).child({ pass: "Checks passed", fail: "Checks failing", pending: "Checks running", skip: "Checks skipped" }[state])))))
-        .when(!this.detail, (e) => e.child(div().text_color(this.detailError ? red(t) : t.muted).child(this.detailError ?? "Loading")))
+        .when(!this.detail, (e) => e.child(this.detailError ? div().text_color(red(t)).child(this.detailError) : v_flex().id("waiting").accessibility_label("Loading").gap(16)
+          .when(pr, (e) => e.child(v_flex().rounded(9).border_1().border_color(t.border).children([210, 150, 180].map((width, i) => line(this.bar(14, t, 14).flex_none(), !i).child(this.bar(width, t))))))
+          .child(v_flex().gap(11).children(["96%", "88%", "92%", "54%"].map((width) => this.bar(width, t))))))
         .when(Boolean(this.detail), (e) => e.child(d.body?.trim() ? text(`body-${d.url}`, d.body) : div().text_color(t.muted).child("No description"))
           .children(thread.map((c, i) => v_flex().gap(6).pt(12).border_t(1).border_color(t.border)
             .child(h_flex().gap(8).text_size(12).text_color(t.muted).child(div().font_semibold().text_color(t.foreground).child(login(c.author))).child(ago(c.createdAt)).children(c.review ? [c.review] : []))
@@ -511,7 +558,7 @@ export default class Prs extends View {
     return v_flex().flex_none().px(16).py(14).gap(11).border_t(1).border_color(t.border).bg(t.surface)
       .child(div().text_size(14).font_semibold().child(title))
       .when(merge && failing > 0, (e) => e.child(says(`${plural(failing, "check")} failing.`, red(t))))
-      .when(merge && Boolean(c.tree), (e) => e.child(box("removeTree", "Remove its worktree", on.length ? `${on.map((s) => s.name).join(", ")} ${on.length === 1 ? "is" : "are"} open in it.` : "daft runs its clean-up steps, then deletes the folder and the local branch.")))
+      .when(merge && Boolean(c.tree), (e) => e.child(box("removeTree", "Remove its worktree", on.length ? `${on.map((s) => s.name).join(", ")} ${on.length === 1 ? "is" : "are"} open in it.` : "daft runs its clean-up steps, then deletes the worktree and the local branch.")))
       .when(merge && Boolean(c.keep), (e) => e.child(says(`Its worktree stays: ${c.keep}.`)))
       .when(merge && c.canDelete, (e) => e.child(box("deleteBranch", "Delete the branch on GitHub", c.others.length ? `${c.others.map((p) => `#${p.number}`).join(", ")} ${c.others.length === 1 ? "is" : "are"} based on it.` : pr.headRefName)))
       .when(merge && r.repo.deleteBranchOnMerge && !pr.isCrossRepository, (e) => e.child(says("GitHub deletes its branch after the merge.")))
@@ -527,19 +574,21 @@ export default class Prs extends View {
   // A space whose terminals aren't in a repository: pick the one it is for.
   picker(t) {
     const all = this.matching(), cwd = this.last?.cwd?.replace(home(), "~");
-    if (!this.projects?.length) return this.message({ title: "Not in a repository", body: "Focus a terminal inside a repository to see its pull requests." }, t).p(16);
-    return v_flex().id("prs-picker").flex_1().min_h(0).on_key_down((e, cx) => {
+    if (this.projects && !this.projects.length) return this.message({ title: "Not in a repository", body: "Focus a terminal inside a repository to see its pull requests." }, t).p(16);
+    return v_flex().id("origin-picker").flex_1().min_h(0).on_key_down((e, cx) => {
       if (!all.length || (e.key !== "down" && e.key !== "up")) return;
       this.at = (this.at + (e.key === "down" ? 1 : all.length - 1)) % all.length; cx.stop_propagation(); cx.notify();
     })
-      .child(v_flex().px(16).pt(16).pb(12).gap(5).child(div().text_size(15).font_semibold().child("Which project is this space for?"))
-        .child(div().text_color(t.muted).child(`${cwd ? `Its terminals are in ${cwd}, which isn't a repository. ` : ""}Pick one and this space will remember it.`)))
-      .child(h_flex().id("prs-find").mx(14).mb(8).h(34).px(11).gap(9).flex_none().items_center().rounded(8).border_1().border_color(t.border).cursor_text().on_mouse_down("left", () => this.query.focus())
+      .when(this.natural !== null, (e) => e.child(div().h(12).flex_none()))
+      .when(this.natural === null, (e) => e.child(v_flex().px(16).pt(16).pb(12).gap(5).child(div().text_size(15).font_semibold().child("Which project is this space for?"))
+        .child(div().text_color(t.muted).child(`${cwd ? `Its terminals are in ${cwd}, which isn't a repository. ` : ""}Pick one and this space will remember it.`))))
+      .child(h_flex().id("origin-find").mx(14).mb(8).h(34).px(11).gap(9).flex_none().items_center().rounded(8).border_1().border_color(t.border).cursor_text().on_mouse_down("left", () => this.query.focus())
         .child(icon("search", 14, t.muted)).child(div().flex_1().min_w(0).child(Input.new(this.query).h_full().text_color(t.foreground))))
-      .child(v_flex().id("prs-projects").flex_1().min_h(0).overflow_y_scrollbar().px(8).gap(1)
+      .child(v_flex().id("origin-projects").flex_1().min_h(0).overflow_y_scrollbar().px(8).gap(1)
         .children(all.map((p, i) => h_flex().id(`project-${p.path}`).h(36).px(10).gap(10).flex_none().items_center().rounded(7).cursor_pointer().when(i === this.at, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => this.pin(p, cx)).child(icon("folder", 14, t.muted)).child(div().flex_1().min_w(0).truncate().font_medium().child(p.name)).child(div().flex_none().text_size(12).text_color(t.muted).child(plural(p.worktrees, "worktree")))))
-        .when(!all.length, (e) => e.child(div().p(8).text_color(t.muted).child("No project by that name"))));
+          .on_click((_e, cx) => this.choose(p, cx)).child(icon("repo", 14, t.muted)).child(div().flex_1().min_w(0).truncate().font_medium().child(p.name)).child(div().flex_none().text_size(12).text_color(t.muted).child(plural(p.worktrees, "worktree")))))
+        .when(!this.projects, (e) => e.child(v_flex().id("waiting").accessibility_label("Loading projects").children([120, 90, 160, 70, 130, 100, 150, 80].map((width) => h_flex().h(36).px(10).gap(10).items_center().child(this.bar(14, t, 14).flex_none()).child(this.bar(width, t)).child(div().flex_1()).child(this.bar(64, t, 8))))))
+        .when(Boolean(this.projects) && !all.length, (e) => e.child(div().p(8).text_color(t.muted).child("No project by that name"))));
   }
 
   menuFor(item, cx) {
@@ -552,7 +601,7 @@ export default class Prs extends View {
     const t = theme(), { url, overlay } = props();
     const items = [["Open on GitHub", "external", (cx) => cx.open_url(url)], ["Copy link", "link", (cx) => cx.write_to_clipboard(url)]];
     const choose = (i, cx) => { if (url) items[i][2](cx); closeOverlay(overlay); };
-    return v_flex().id("prs-menu").track_focus(this.handle).w_full().p(5).bg(t.popover).text_size(12.8)
+    return v_flex().id("origin-menu").track_focus(this.handle).w_full().p(5).bg(t.popover).text_size(12.8)
       .on_key_down((e, cx) => {
         if (e.key === "down" || e.key === "up") this.at = 1 - this.at;
         else if (e.key === "enter") choose(this.at, cx);
@@ -565,41 +614,50 @@ export default class Prs extends View {
   }
 
   header(t) {
-    const r = this.r, open = this.open, [owner, name] = (r?.repo?.nameWithOwner ?? `/${r?.folder.split("/").pop() ?? ""}`).split("/");
-    const url = open ? (this.detail ?? open.item).url : r?.repo ? `${r.repo.url}/${this.tab === "issues" ? "issues" : "pulls"}` : null;
-    return h_flex().h(42).flex_none().pl(open ? 8 : 14).pr(8).gap(2).items_center().when(Boolean(open), (e) => e.border_b(1).border_color(t.border))
-      .when(Boolean(open), (e) => e.child(this.iconButton("back", "back", "Back to the list", t, (cx) => { this.open = this.detail = this.confirm = null; cx.notify(); }))
-        .child(div().flex_1().min_w(0).truncate().font_semibold().child(`${open.repo ?? ""}#${open.number}`)))
-      .when(!open, (e) => e.child(h_flex().flex_1().min_w(0).text_size(14).when(Boolean(owner), (e) => e.child(div().flex_none().text_color(t.muted).child(`${owner}/`))).child(div().min_w(0).truncate().font_semibold().child(name || "Pull requests")))
-        .when(Boolean(this.pinned), (e) => e.child(this.iconButton("change", "folder", "Pick another project", t, (cx) => this.setPin(null, cx)))))
+    const r = this.r, open = this.open, list = !open && (this.all || r === null), [owner, name] = (r?.repo?.nameWithOwner ?? `/${r?.folder.split("/").pop() ?? ""}`).split("/");
+    const url = open ? (this.detail ?? open.item).url : !list && r?.repo ? `${r.repo.url}/${this.tab === "issues" ? "issues" : "pulls"}` : null;
+    const title = open ? [div().flex_1().min_w(0).truncate().font_semibold().child(`${open.repo ?? ""}#${open.number}`)]
+      : list ? [div().flex_1().font_semibold().child(this.tab === "foryou" ? NAMES.foryou : "Projects")]
+      : r === undefined ? [this.bar(130, t, 11), div().flex_1()]
+      : [owner || r.error ? Button.new("all").h(24).px(4).flex().flex_none().items_center().rounded(5).cursor_pointer().text_color(t.muted).accessibility_label("All projects").tooltip("All projects").hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => { this.at = 0; this.go({ all: true, tab: "prs" }, cx); }).child(owner || "Projects") : this.bar(44, t, 11).flex_none().mx(4),
+        div().flex_none().text_color(t.muted).child("/"), div().flex_1().min_w(0).pl(4).truncate().font_semibold().child(name)];
+    return h_flex().h(42).flex_none().px(8).gap(2).items_center().text_size(14).when(Boolean(open), (e) => e.border_b(1).border_color(t.border))
+      .child(this.iconButton("back", "back", "Back", t, (cx) => this.travel("past", cx), { off: !this.trail.past.length }))
+      .child(this.iconButton("forward", "forward", "Forward", t, (cx) => this.travel("future", cx), { off: !this.trail.future.length }))
+      .child(h_flex().flex_1().min_w(0).pl(open || list || r === undefined ? 4 : 0).items_center().children(title)) // the owner's button has its own 4
       .when(Boolean(open), (e) => e.child(this.iconButton("copy", this.copied ? "check" : "link", "Copy link", t, (cx) => {
         cx.write_to_clipboard(url); this.copied = true; cx.notify(); cx.timer.after(1500, (cx) => { this.copied = false; cx.notify(); });
       })))
       .when(Boolean(url), (e) => e.child(this.iconButton("web", "external", "Open on GitHub", t, (cx) => cx.open_url(url))))
       .child(this.iconButton("refresh", "refresh", "Refresh", t, (cx) => {
         if (r) { this.load(r, cx, true); if (!r.reading) this.readTrees(r, cx); } else this.where = null;
+        if (list) this.projectsAt = 0;
+        if (open?.repo) this.reread(cx); // load() reads one of this repository's own
         if (!this.inboxLoading) this.loadInbox(cx);
         cx.notify();
-      }, Boolean(r?.loading || this.inboxLoading)));
+      }, { spin: Boolean(r?.loading || this.inboxLoading) }));
   }
 
   tabs(t) {
-    const waiting = GROUPS.reduce((n, [id]) => n + (this.inbox?.[id]?.length ?? 0), 0), r = this.r;
-    const counts = { prs: r?.listed ? r.prs.length : "", issues: r?.repo?.issues?.totalCount ?? "", foryou: this.inbox ? waiting : "" };
-    return h_flex().h(38).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border).children(Object.entries(NAMES).map(([id, label]) => {
-      const on = this.tab === id;
-      return Button.new(`tab-${id}`).h(26).px(9).gap(6).flex().flex_none().items_center().rounded(6).cursor_pointer().text_size(12).font_medium().bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { this.tab = id; localStorage.setItem("tab", id); cx.notify(); }).child(label).child(div().text_size(11).text_color(t.muted).child(String(counts[id])));
+    const r = this.r, list = this.all || r === null, issues = r?.repo?.issues?.totalCount, sum = this.inbox && GROUPS.reduce((n, [id]) => n + this.inbox[id].length, 0);
+    const names = list ? { prs: "Projects", foryou: NAMES.foryou } : NAMES, broken = Boolean(r?.error); // no count is coming then
+    const counts = { prs: list ? this.projects?.length : r?.listed ? r.prs.length : broken ? undefined : null, issues: issues ?? (broken ? undefined : null), foryou: sum ?? (this.inboxError ? undefined : null) };
+    if (list) counts.prs ??= null;
+    return h_flex().h(38).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border).children(Object.entries(names).map(([id, label]) => {
+      const on = id === "foryou" ? this.tab === id : list ? this.tab !== "foryou" : this.tab === id;
+      return Button.new(`tab-${id}`).h(26).pl(9).pr(counts[id] === undefined ? 9 : 6).gap(6).flex().flex_none().items_center().rounded(6).cursor_pointer().text_size(12).font_medium().bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { if (on) return; localStorage.setItem("tab", id); this.go({ tab: id }, cx); }).child(label).when(counts[id] !== undefined, (e) => e.child(this.pill(counts[id], t)));
     }));
   }
 
   // The toggle named the tab it opened this copy in, since a pane isn't told its own id. Name it,
   // and give back what it has past its width of the half a split takes.
   fit(size) {
-    const tab = shared("prs.fit"), mine = tab && panes().find((p) => p.mod === MOD && p.tab === tab);
+    const tab = shared("origin.fit"), mine = tab && panes().find((p) => p.mod === MOD && p.tab === tab);
     if (!mine) return;
-    setShared("prs.fit", null);
-    run("pane.rename", { pane: mine.pane, name: "Pull requests" });
+    setShared("origin.fit", null);
+    run("pane.rename", { pane: mine.pane, name: "Origin" });
     const spare = Math.round(size.width / settings().zoom - WIDTH);
     if (spare > 40) run("pane.resize", { direction: "right", pane: mine.pane, px: spare });
   }
@@ -609,10 +667,11 @@ export default class Prs extends View {
     this.tick(cx);
     const t = theme(), r = this.r;
     this.byTree = r ? this.spacesByTree() : new Map();
-    return v_flex().id("prs").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).on_size_change((size) => this.fit(size))
+    return v_flex().id("origin").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).on_size_change((size) => this.fit(size))
+      .on_mouse_down("back", (_e, cx) => this.travel("past", cx)).on_mouse_down("forward", (_e, cx) => this.travel("future", cx))
       .child(this.header(t))
       .when(Boolean(this.open), (e) => e.child(this.detailView(t)))
       .when(!this.open, (e) => e.child(this.tabs(t)).child(this.tab === "foryou" ? this.forYou(t)
-        : r === undefined ? div().p(16).text_color(t.muted).child("Loading") : r === null ? this.picker(t) : this.tab === "issues" ? this.issueList(r, t) : this.prList(r, t)));
+        : r === null || this.all ? this.picker(t) : r === undefined ? v_flex().px(8).py(6).child(this.waiting("pull requests", t)) : this.tab === "issues" ? this.issueList(r, t) : this.prList(r, t)));
   }
 }

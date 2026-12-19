@@ -17,12 +17,12 @@ function check(folder, what) {
   if (r.error || r.status !== 0) { console.error(`${what}: ${r.error?.message ?? (r.stderr || r.stdout).trim()}`); process.exitCode = 1; }
   else console.log(`${what}: ok`);
 }
-check(join(mods, "prs"), "prs");
-check(join(mods, "prs-toggle"), "prs-toggle");
+check(join(mods, "origin"), "origin");
+check(join(mods, "origin-toggle"), "origin-toggle");
 
 const temp = mkdtempSync(join(tmpdir(), "herdr-prs-"));
 try {
-  cpSync(join(mods, "prs"), temp, { recursive: true });
+  cpSync(join(mods, "origin"), temp, { recursive: true });
   writeFileSync(join(temp, "pane.js"), readFileSync(join(temp, "main.js"), "utf8").replace('from "herdr"', 'from "./host.js"'));
   cpSync(join(import.meta.dirname, "states.js"), join(temp, "states.js"));
   writeFileSync(join(temp, "host.js"), `import { data } from "./states.js";
@@ -31,19 +31,19 @@ export const spaces = () => data.spaces, panes = () => data.panes, focused = () 
 export const settings = () => ({ dark: true, zoom: 1 }), shared = () => null;
 export const props = () => data.props, exec = () => new Promise(() => {});`);
   const { states } = await import(pathToFileURL(join(temp, "states.js")));
-  const names = Object.keys(states), GROUP = 6; // all of them don't fit in one frame's time
+  const names = Object.keys(states), GROUP = 4; // all of them don't fit in one frame's time
   for (let at = 0; at < names.length; at += GROUP) {
     const group = names.slice(at, at + GROUP);
     writeFileSync(join(temp, "main.js"), `import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import Prs from "./pane.js";
+import Origin from "./pane.js";
 import { data, states } from "./states.js";
-export default class States extends Prs {
+export default class States extends Origin {
   init(p, cx) { super.init(p, cx); this.handle = cx.focus_handle(); }
   render(cx) {
     return v_flex().children(${JSON.stringify(group)}.map((name) => {
       data.props = null; // what Herdr gives a pane
-      Object.assign(this, { menu: false, tab: "prs", open: null, detail: null, detailError: null, confirm: null, more: false, busy: null, notes: {}, inbox: null, inboxError: null, projects: null, pinned: false });
+      Object.assign(this, { menu: false, tab: "prs", all: false, natural: undefined, trail: { past: [], future: [] }, open: null, detail: null, detailError: null, confirm: null, more: false, busy: null, notes: {}, inbox: null, inboxError: null, projects: null, projectsOn: null, projectsAt: Infinity, pinned: false });
       try { states[name](this); return div().id(name).h(700).child(super.render(cx)); }
       catch (e) { throw new Error(name + ": " + e.message); }
     }));

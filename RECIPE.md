@@ -1,39 +1,42 @@
-# Pull requests
+# Origin
 
-A pane beside your terminals with the pull requests of the repository you're working in. Each one shows its checks and the worktree it's checked out in, and can be read, opened in a worktree, or merged without leaving the window. Worktrees that have no pull request are listed too, so the pane is useful in a repository that has none.
+A pane beside your terminals with the pull requests of the repository you're working in. Each one shows its checks and the worktree it's checked out in, and can be read, opened in a worktree, or merged without leaving the window. Worktrees that have no pull request are listed too, so the pane is useful in a repository that has none. Its issues, your other projects and what waits for you on GitHub are in the same pane.
 
-![Pull requests](preview.png)
+![Origin](preview.png)
 
 ## What you see
 
 The pane is about 496px wide, on the theme's `background`, in the UI font at 13px. Secondary text is 11.5 to 12px in `muted`. Branch and check names use the terminal font at 12px.
 
-1. **Header, 42px.** The owner in `muted` and the repository in semibold, 14px. At the right, 26px icon buttons: open on GitHub, refresh (it turns while loading). A folder button comes first when the repository was picked by hand.
-2. **Tabs, 38px.** Pull requests, Issues and For you as 26px pills with their counts. The shown one is on `selected`.
+1. **Header, 42px.** Back and forward, then the owner in `muted` and the repository in semibold, 14px. The owner is a button: it shows all the projects. At the right, 26px icon buttons: open on GitHub, refresh (it turns while loading).
+2. **Tabs, 38px.** Pull requests, Issues and For you, 26px high, the shown one on `selected`. Each count sits in a 16px pill of `foreground` at 12%. Over the projects there are two: Projects and For you.
 3. **The list.**
    - **This worktree**: its pull request, expanded the first time.
    - **Open**, with a count, and how many are failing and running at the right. A row has a 16px status icon (red cross, turning ring, green tick, or the pull request glyph without checks), the title on as many lines as it needs, then number, author, age, and lines added and removed.
    - Expanded, a row becomes a card: the failing and running checks with their times, one line for the rest ("12 passed, 3 skipped") that opens them, and a row of buttons.
    - **Worktrees without a PR**: the branch, then uncommitted files in orange, commits ahead and behind, whether it's pushed, and the age of the last commit. At the right, the spaces open in it as 18px avatars with a status mark, or **Open**.
    - **Closed and merged**, folded.
-4. **One pull request.** Back, its number, copy link, open, refresh. The title at 17px, its state, author, files and lines, then a card with three parts: the branch and its base, the worktree, and the checks. Below it the description and the conversation as Markdown. A bar at the bottom says whether it can be merged and has the button.
+4. **One pull request.** Its number in the header, with copy link. The title at 17px, its state, author, files and lines, then a card with three parts: the branch and its base, the worktree, and the checks. Below it the description and the conversation as Markdown. A bar at the bottom says whether it can be merged and has the button.
 5. **A confirmation** takes the bar's place, on `surface`: the question, two checkboxes, and two buttons.
-6. **A space that isn't in a repository** gets "Which project is this space for?" with a filter and the projects daft knows.
+6. **A space that isn't in a repository** gets "Which project is this space for?" with a filter and the projects daft knows, each with a repository icon.
+7. **Loading.** Bars of `foreground` at 15% stand where the text will be, and pulse: rows for a list, pills for the counts, a card and lines for a pull request, one bar for the facts daft still owes a worktree. "None" shows only once a list has arrived.
 
 ## How it behaves
 
 - It follows the terminal that has the focus, or had it last. Clicking in the pane changes nothing.
 - Agents' statuses come from the spaces in a worktree: working is a turning ring, blocked and done a filled dot in that color, idle a hollow one. A space without agents has only its avatar.
+- Back and forward work as in a browser, over projects, tabs, pull requests and issues. The mouse's side buttons do the same. Moving to a terminal in another repository starts afresh.
+- A project picked in a space that isn't in a repository is remembered for it. Picked elsewhere, it shows until you go back or the terminal changes repository.
 - A click on a row opens its checks. A click on a check opens its log. Right-click a row to open it on GitHub or copy its link.
 - Merging, marking as ready and changing the base all ask first. From a row, the button opens the pull request with the question already asked.
 - The button names what stands in the way: "4 checks failing", "Conflicts", "Needs review", "Behind its base", "Draft".
 - `ctrl-shift-g` opens the pane at the right of the shown tab and closes it.
-- Only the icons of running work turn, with `.spin()`.
+- Only the icons of running work turn, with `.spin()`, and only loading bars pulse, with `.loop()`.
 
 ## Built from
 
-- `mods/prs` is the pane. `lib.js` holds the decisions and imports nothing, so Node can test it. Role `menu` (`props { role: "menu", url }`) is the right-click menu.
-- `mods/prs-toggle` draws nothing. It opens or closes the pane, then closes itself. `mod.open` runs it, so a key, a button and the palette share one action.
+- `mods/origin` is the pane. `lib.js` holds the decisions and imports nothing, so Node can test it. Role `menu` (`props { role: "menu", url }`) is the right-click menu.
+- `mods/origin-toggle` draws nothing. It opens or closes the pane, then closes itself. `mod.open` runs it, so a key, a button and the palette share one action.
 - From `herdr`: `spaces`, `panes`, `focused`, `exec`, `run`, `theme`, `settings`, `props`, `shared`, `setShared`, `home`, `openOverlay`, `closeOverlay`. Commands: `pane.split`, `pane.close`, `pane.resize`, `space.new`, `space.select`, `mod.open`.
 - Programs: `git`, `gh`, and `daft` if it's there, on the space's machine. "For you" always asks this computer's `gh`.
 - `shared("space.colors")` gives the avatars the sidebar's colors.
@@ -47,7 +50,7 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 - `daft list` takes seconds in a large repository. Show git's list at once and add the facts when they come. Write `--columns=-pr` with the equals sign.
 - A hidden pane's timers keep running, and a pane isn't told its own id (`props()` is null). Herdr draws only what's on screen, so start every call from `render` and let the timer only ask for a redraw.
 - A click in the pane moves the focus to it, and it has no folder. Keep the last terminal's, or the list jumps to another repository.
-- `herdr-app check` draws only the first frame, so `scripts/check.js` draws each state with made-up data, six at a time: a frame has a time limit.
+- `herdr-app check` draws only the first frame, so `scripts/check.js` draws each state with made-up data, four at a time: a frame has a time limit.
 - Limits: the 50 newest of each list, 20,000 characters of a description or comment.
 
 ## Done when

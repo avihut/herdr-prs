@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago } from "../mods/prs/lib.js";
+import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step } from "../mods/origin/lib.js";
 
 const run = (name, conclusion, startedAt = "2026-01-01T00:00:00Z", status = "COMPLETED") => ({ __typename: "CheckRun", name, conclusion, startedAt, status });
 
@@ -101,4 +101,15 @@ test("links and times", () => {
   assert.equal(compareUrl({ url: "https://github.com/me/app", defaultBranchRef: { name: "main" } }, "fix/a#b"), "https://github.com/me/app/compare/main...fix/a%23b?expand=1");
   assert.deepEqual([38000, 158000, 3720000].map(span), ["38s", "2m 38s", "1h 2m"]);
   assert.equal(ago("2026-01-01T00:00:00Z", Date.parse("2026-01-15T00:00:00Z")), "2w");
+});
+
+test("back and forward retrace the same places", () => {
+  const trail = { past: [], future: [] };
+  assert.equal(step(trail, "list", "past"), undefined);
+  visit(trail, "projects"); visit(trail, "list"); // now in #7
+  assert.equal(step(trail, "#7", "past"), "list");
+  assert.equal(step(trail, "list", "past"), "projects");
+  assert.equal(step(trail, "projects", "future"), "list");
+  visit(trail, "list"); // now in #8: #7 is no longer ahead
+  assert.deepEqual(trail, { past: ["projects", "list"], future: [] });
 });

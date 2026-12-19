@@ -14,7 +14,7 @@ description = "Copy both mods into Herdr"
 depends = ["test", "check"]
 # mod.json first: Herdr docks a mod without one into the shown layout.
 run = '''
-for m in prs prs-toggle; do
+for m in origin origin-toggle; do
   to="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/$m"
   mkdir -p "$to" && cp "mods/$m/mod.json" "$to/" && cp -R "mods/$m/." "$to/"
 done

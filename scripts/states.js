@@ -23,7 +23,7 @@ const tree = (branch) => `worktree /code/app/${branch}\nHEAD 1\nbranch refs/head
 const porcelain = ["worktree /code/app\nbare", tree("main"), tree("feat/login"), tree("feat/search"), tree("old/idea"), "worktree /code/app/sandbox\nHEAD 1\ndetached"].join("\n\n");
 const facts = [fact("main"), fact("feat/login"), fact("feat/search", { unstaged: 13, remote_ahead: null, ahead: 0 }), fact("old/idea")];
 const repo = { nameWithOwner: "me/app", url: "https://github.com/me/app", defaultBranchRef: { name: "main" }, viewerPermission: "ADMIN", deleteBranchOnMerge: false, squashMergeAllowed: true, mergeCommitAllowed: true, rebaseMergeAllowed: true, issues: { totalCount: 101 } };
-const make = (more) => ({ folder: "/code/app", on: null, repo, prs: [login, failing, draft], closed: [], issues: [issue], trees: worktrees(porcelain, facts), facts, daft: true, expanded: new Set([8, 9]), all: new Set([8]), next: Infinity, slowAt: 0, treesNext: Infinity, listed: true, issuesListed: true, ...more });
+const make = (more) => ({ folder: "/code/app", on: null, repo, prs: [login, failing, draft], closed: [], issues: [issue], trees: worktrees(porcelain, facts), facts, daft: true, expanded: new Set([8, 9]), all: new Set([8]), next: Infinity, slowAt: 0, treesNext: Infinity, listed: true, issuesListed: true, closedListed: true, ...more });
 const read = (v, item, more) => { v.open = { kind: "prs", number: item.number, item }; v.detail = { ...item, body: "## Why\n\nBecause.", createdAt: item.updatedAt, changedFiles: 3, labels: issue.labels, comments: [{ author: null, createdAt: item.updatedAt, body: "Nice" }], reviews: [{ author: { login: "ana" }, state: "APPROVED", submittedAt: item.updatedAt, body: "Good" }], ...more }; };
 
 export const states = {
@@ -38,9 +38,14 @@ export const states = {
   notOnGitHub: (v) => { v.r = make({ repo: null, prs: [], issues: [], error: { title: "Not on GitHub", body: "No remote." } }); },
   issues: (v) => { v.r = make(); v.tab = "issues"; },
   forYou: (v) => { v.r = null; v.tab = "foryou"; v.inbox = { review: [{ ...login, kind: "prs", repo: "me/app", rollup: "fail" }], mentions: [{ ...issue, kind: "issues", repo: "me/other" }], mine: [], assigned: [] }; },
-  picker: (v) => { v.r = null; v.projects = [{ name: "app", path: "/code/app", worktrees: 4 }, { name: "site", path: "/code/site", worktrees: 1 }]; },
+  loadingIssues: (v) => { v.r = make({ issues: [], issuesListed: false }); v.tab = "issues"; },
+  loadingForYou: (v) => { v.r = make(); v.tab = "foryou"; v.inboxAt = Infinity; },
+  loadingFacts: (v) => { v.r = make({ prs: [], trees: worktrees(porcelain), facts: [], daft: undefined, closedListed: false, showClosed: true }); },
+  loadingProjects: (v) => { v.r = v.natural = null; },
+  allProjects: (v) => { v.r = v.natural = make(); v.all = true; v.trail = { past: [v.here()], future: [v.here()] }; v.projects = [{ name: "app", path: "/code/app", worktrees: 4 }]; },
+  picker: (v) => { v.r = v.natural = null; v.projects = [{ name: "app", path: "/code/app", worktrees: 4 }, { name: "site", path: "/code/site", worktrees: 1 }]; },
   noProjects: (v) => { v.r = null; v.projects = []; },
-  reading: (v) => { v.r = make(); v.pinned = true; v.open = { kind: "prs", number: 7, item: login }; },
+  reading: (v) => { v.r = make(); v.trail.past = [v.here()]; v.open = { kind: "prs", number: 7, item: login }; },
   detail: (v) => { v.r = make(); v.more = true; read(v, login); },
   working: (v) => { v.r = make(); v.busy = { number: 7, text: "Merging" }; read(v, login); },
   merged: (v) => { v.r = make(); v.notes = { 7: "Merged, but its worktree stayed." }; read(v, login, { state: "MERGED" }); },

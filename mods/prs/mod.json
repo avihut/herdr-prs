@@ -1,7 +1,0 @@
-{
-  "place": "none",
-  "title": "Pull requests",
-  "palette": [
-    { "title": "Show or hide pull requests", "command": "mod.open", "args": { "name": "prs-toggle" }, "words": "prs github ci checks worktrees issues pane" }
-  ]
-}

@@ -1,1 +1,1 @@
-{ "global": { "ctrl-shift-g": "mod.open:prs-toggle" } }
+{ "global": { "ctrl-shift-g": "mod.open:origin-toggle" } }

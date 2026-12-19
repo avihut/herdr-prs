@@ -102,3 +102,11 @@ export async function carryOut(call, { repo, folder }, pr, act) {
   try { await call("daft", ["remove", "--local", pr.headRefName], { cwd: folder, timeout: 600000 }); }
   catch (e) { return `Merged, but its worktree stayed. ${e.message}`; }
 }
+
+// Back and forward, as in a browser: going somewhere new drops what was ahead.
+export function visit(trail, from) { trail.past = [...trail.past.slice(-49), from]; trail.future = []; }
+export function step(trail, from, to) {
+  const view = trail[to].pop();
+  if (view) trail[to === "past" ? "future" : "past"].push(from);
+  return view;
+}

@@ -1,14 +1,15 @@
-# Pull requests for Herdr
+# Origin for Herdr
 
 ![The pane on a repository with a failing pull request](preview.png)
 
-A [Herdr](https://herdr.dev) pane with the pull requests of the repository you're working in, their checks, and the worktree each one is checked out in. It's built for [daft](https://github.com/avihut/daft), where a repository is a folder of worktrees: every worktree shows the same list, and so does the repository's root folder, which isn't a checkout itself.
+A [Herdr](https://herdr.dev) pane for what's on GitHub beside what's in your terminals: the pull requests of the repository you're working in with their checks and worktrees, its issues, and what waits for you. It's built for [daft](https://github.com/avihut/daft), where a repository is a folder of worktrees: every worktree shows the same list, and so does the repository's root folder, which isn't a checkout itself.
 
 - **Pull requests.** The one for the worktree you're in comes first. Click one to see its checks, failures on top, each with its time and a link to its log. **Read** opens the description, reviews and comments.
 - **Worktrees without a PR**, with uncommitted files, commits ahead and behind, and the spaces open in each. Click a space's avatar to go there.
 - **Open in a worktree** checks a pull request out with `daft go pr:<number>`, which runs the repository's setup hooks if you've trusted them, then opens a space there. It works for pull requests from forks.
 - **Merge, change the base, mark as ready.** Each one asks first. After a merge it can also remove the worktree and delete the branch.
 - **Issues** of the repository, and **For you**: what waits for you across GitHub.
+- **All your projects** are one click on the owner's name away. Back and forward retrace where you've been in the pane, with the arrows or the mouse's side buttons.
 - A space that isn't in a repository asks which project it's for, and remembers.
 
 ## Install
@@ -17,7 +18,7 @@ You need the [GitHub CLI](https://cli.github.com), signed in with `gh auth login
 
 ```sh
 git clone https://github.com/avihut/herdr-prs && cd herdr-prs
-for m in prs prs-toggle; do
+for m in origin origin-toggle; do
   mkdir -p ~/.config/herdr-app/mods/$m
   cp mods/$m/mod.json ~/.config/herdr-app/mods/$m/
   cp -R mods/$m/. ~/.config/herdr-app/mods/$m/
@@ -26,10 +27,10 @@ done
 
 `mod.json` goes first on purpose: without it Herdr would dock the mod into your layout.
 
-Then add the key to `~/.config/herdr-app/keys.json`, or run **Show or hide pull requests** from the command palette:
+Then add the key to `~/.config/herdr-app/keys.json`, or run **Show or hide Origin** from the command palette:
 
 ```json
-{ "global": { "ctrl-shift-g": "mod.open:prs-toggle" } }
+{ "global": { "ctrl-shift-g": "mod.open:origin-toggle" } }
 ```
 
 To remove it, delete the two folders and the key.
@@ -63,4 +64,4 @@ mise run install   # copies it into ~/.config/herdr-app/mods
 
 ## Credits
 
-It combines two MIT-licensed mods: the reading view, issues and **For you** come from [GitHub](https://github.com/cris-achiardi/herdr-mods) by cris-achiardi, and the checks and merging from [Checks](https://github.com/ZachMoreno/herdr-checks) by Zachariah Moreno. Icons are from [Lucide](https://lucide.dev) (ISC, see `mods/prs/LICENSE-lucide.txt`).
+It combines two MIT-licensed mods: the reading view, issues and **For you** come from [GitHub](https://github.com/cris-achiardi/herdr-mods) by cris-achiardi, and the checks and merging from [Checks](https://github.com/ZachMoreno/herdr-checks) by Zachariah Moreno. Icons are from [Lucide](https://lucide.dev) (ISC, see `mods/origin/LICENSE-lucide.txt`).
