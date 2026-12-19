@@ -1,0 +1,6 @@
+layout: contained
+hooks:
+  worktree-post-create:
+    jobs:
+      - name: set-up-tools
+        run: mise trust && mise install

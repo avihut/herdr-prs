@@ -1,0 +1,104 @@
+// What the pane decides, without Herdr: `node --test` runs this file as it is.
+
+const BAD = ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"];
+const ORDER = { fail: 0, pending: 1, pass: 2, skip: 3 };
+
+function checkState(c) {
+  if (c.__typename === "StatusContext") return c.state === "SUCCESS" ? "pass" : BAD.includes(c.state) ? "fail" : "pending";
+  if (c.status !== "COMPLETED") return "pending";
+  return c.conclusion === "SUCCESS" ? "pass" : BAD.includes(c.conclusion) ? "fail" : "skip";
+}
+
+// One entry per check, failures first. A re-run replaces the earlier run of the same name.
+export function checks(rollup) {
+  const latest = new Map();
+  for (const c of rollup ?? []) {
+    const name = c.context ?? c.name, id = `${c.workflowName ?? ""}/${name}`;
+    if ((latest.get(id)?.startedAt ?? "") > (c.startedAt ?? "")) continue;
+    latest.set(id, { name, state: checkState(c), url: c.detailsUrl || c.targetUrl || null, startedAt: c.startedAt || null, completedAt: c.completedAt || null });
+  }
+  return [...latest.values()].sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.name.localeCompare(b.name));
+}
+
+export const count = (list, state) => list.filter((c) => c.state === state).length;
+export const overall = (list) => ["fail", "pending", "pass"].find((state) => count(list, state)) ?? "none";
+export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export function span(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ""}` : `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`;
+}
+
+export function ago(iso, now = Date.now()) {
+  const s = Math.max(0, (now - Date.parse(iso)) / 1000);
+  if (!Number.isFinite(s)) return "";
+  for (const [unit, size] of [["y", 31536000], ["mo", 2592000], ["w", 604800], ["d", 86400], ["h", 3600], ["m", 60]]) if (s >= size) return `${Math.floor(s / size)}${unit}`;
+  return "now";
+}
+
+// Why GitHub won't merge it now, or null when it will.
+export function blocker(pr) {
+  if (pr.isDraft) return "Draft";
+  if (pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY") return "Conflicts";
+  if (pr.mergeStateStatus === "BEHIND") return "Behind its base";
+  if (pr.mergeStateStatus === "BLOCKED") {
+    const failing = count(pr.checks ?? [], "fail");
+    if (failing) return `${plural(failing, "check")} failing`;
+    if (pr.reviewDecision === "CHANGES_REQUESTED") return "Changes requested";
+    if (count(pr.checks ?? [], "pending")) return "Checks running";
+    return pr.reviewDecision === "REVIEW_REQUIRED" ? "Needs review" : "Blocked";
+  }
+  if (!["CLEAN", "UNSTABLE", "HAS_HOOKS"].includes(pr.mergeStateStatus) || pr.mergeable !== "MERGEABLE") return "Checking";
+  return null;
+}
+
+// The ways of merging this repository allows, the usual one first.
+const METHODS = [["squash", "Squash and merge", "squashMergeAllowed"], ["merge", "Create a merge commit", "mergeCommitAllowed"], ["rebase", "Rebase and merge", "rebaseMergeAllowed"]];
+export const methods = (repo) => METHODS.filter(([, , allowed]) => repo?.[allowed]).map(([id, label]) => ({ id, label }));
+export const canWrite = (repo) => ["WRITE", "MAINTAIN", "ADMIN"].includes(repo?.viewerPermission);
+
+// The folder to work from, for every worktree of a repository and its bare root alike.
+export const repoFolder = (commonDir) => commonDir.replace(/\/\.git\/?$/, "") || "/";
+
+// `git worktree list --porcelain`, with what `daft list` knows of each branch.
+export function worktrees(porcelain, facts = []) {
+  return porcelain.split("\n\n").map((block) => {
+    const field = (name) => block.match(new RegExp(`^${name} (.+)$`, "m"))?.[1] ?? null;
+    const path = field("worktree"), branch = field("branch")?.replace("refs/heads/", "") ?? null;
+    return { path, branch, bare: /^bare$/m.test(block), facts: facts.find((f) => f.kind === "worktree" && branch && f.name === branch) ?? null };
+  }).filter((w) => w.path && !w.bare);
+}
+
+// The worktree a folder is in: the deepest one, since some layouts put worktrees inside another.
+export const treeOf = (folder, trees) => trees.filter((w) => folder === w.path || folder?.startsWith(`${w.path}/`)).sort((a, b) => b.path.length - a.path.length)[0] ?? null;
+
+// A fork's branch can share a name with one of ours, so only this repository's own branches match.
+export const treeFor = (pr, trees) => (pr.isCrossRepository ? null : trees.find((w) => w.branch === pr.headRefName) ?? null);
+
+export const uncommitted = (w) => (w?.facts ? w.facts.staged + w.facts.unstaged + w.facts.untracked + (w.facts.conflicted ?? 0) : null);
+
+// Why a merged pull request's worktree has to stay, or null when daft may take it.
+export function keeps(w) {
+  const files = uncommitted(w);
+  if (files === null) return "daft doesn't know this worktree";
+  if (files) return `${plural(files, "file")} in its worktree ${files === 1 ? "isn't" : "aren't"} committed`;
+  return w.facts.remote_ahead === 0 ? null : "its worktree has commits that aren't pushed";
+}
+
+export const compareUrl = (repo, branch) => `${repo.url}/compare/${[repo.defaultBranchRef.name, branch].map((b) => b.split("/").map(encodeURIComponent).join("/")).join("...")}?expand=1`;
+
+// Carries out a confirmed action. `call(program, args, options)` resolves with what the program
+// printed and rejects when it fails. Resolves with something to tell the person, or nothing.
+// -R keeps gh away from local branches: in a worktree it would try to switch them.
+export async function carryOut(call, { repo, folder }, pr, act) {
+  const gh = (...args) => call("gh", ["pr", ...args, String(pr.number), "-R", repo]);
+  if (act.kind === "ready") { await gh("ready"); return; }
+  if (act.kind === "base") { await gh("edit", "--base", act.base); return; }
+  await gh("merge", `--${act.method}`, "--match-head-commit", pr.headRefOid, ...(act.deleteBranch ? ["--delete-branch"] : []));
+  if (!act.removeTree) return;
+  // With a merge queue gh succeeds before anything is merged.
+  if (JSON.parse(await gh("view", "--json", "state")).state !== "MERGED") return "GitHub hasn't merged it yet, so its worktree stays.";
+  // Without --force: daft refuses to remove anything that isn't safely on GitHub.
+  try { await call("daft", ["remove", "--local", pr.headRefName], { cwd: folder, timeout: 600000 }); }
+  catch (e) { return `Merged, but its worktree stayed. ${e.message}`; }
+}

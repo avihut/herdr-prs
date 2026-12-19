@@ -1,0 +1,104 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago } from "../mods/prs/lib.js";
+
+const run = (name, conclusion, startedAt = "2026-01-01T00:00:00Z", status = "COMPLETED") => ({ __typename: "CheckRun", name, conclusion, startedAt, status });
+
+test("a re-run replaces the earlier run, and failures come first", () => {
+  const list = checks([run("lint", "FAILURE", "2026-01-01T00:00:00Z"), run("lint", "SUCCESS", "2026-01-02T00:00:00Z"), run("docs", "SKIPPED"), run("build", "FAILURE")]);
+  assert.deepEqual(list.map((c) => [c.name, c.state]), [["build", "fail"], ["lint", "pass"], ["docs", "skip"]]);
+  assert.equal(overall(list), "fail");
+  assert.equal(overall(checks([run("a", "SUCCESS"), run("b", "", undefined, "IN_PROGRESS")])), "pending");
+  assert.equal(overall(checks([{ __typename: "StatusContext", context: "deploy", state: "EXPECTED" }])), "pending");
+  assert.equal(overall(checks([])), "none");
+});
+
+test("merging is offered only when GitHub says it will", () => {
+  const pr = { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", checks: [] };
+  assert.equal(blocker(pr), null);
+  assert.equal(blocker({ ...pr, mergeStateStatus: "UNSTABLE" }), null);
+  assert.equal(blocker({ ...pr, isDraft: true }), "Draft");
+  assert.equal(blocker({ ...pr, mergeable: "CONFLICTING" }), "Conflicts");
+  assert.equal(blocker({ ...pr, mergeable: "UNKNOWN" }), "Checking");
+  assert.equal(blocker({}), "Checking");
+  assert.equal(blocker({ ...pr, mergeStateStatus: "BLOCKED", checks: [{ state: "fail" }] }), "1 check failing");
+  assert.equal(blocker({ ...pr, mergeStateStatus: "BLOCKED", reviewDecision: "REVIEW_REQUIRED" }), "Needs review");
+  assert.deepEqual(methods({ squashMergeAllowed: false, rebaseMergeAllowed: true }).map((m) => m.id), ["rebase"]);
+});
+
+const PORCELAIN = `worktree /code/app
+bare
+
+worktree /code/app/main
+HEAD 1111111111111111111111111111111111111111
+branch refs/heads/main
+
+worktree /code/app/feat/login
+HEAD 2222222222222222222222222222222222222222
+branch refs/heads/feat/login
+
+worktree /code/app/main/.worktrees/v1
+HEAD 3333333333333333333333333333333333333333
+detached
+`;
+const facts = (name, more) => ({ kind: "worktree", name, staged: 0, unstaged: 0, untracked: 0, conflicted: 0, remote_ahead: 0, ...more });
+
+test("the bare root and every worktree are one repository", () => {
+  assert.equal(repoFolder("/code/app/.git"), "/code/app");
+  assert.equal(repoFolder("/code/app/.bare"), "/code/app/.bare");
+  const trees = worktrees(PORCELAIN, [{ kind: "pr", name: "feat/login" }, facts("feat/login", { unstaged: 2 })]);
+  assert.deepEqual(trees.map((w) => w.branch), ["main", "feat/login", null]);
+  assert.equal(trees[1].facts.unstaged, 2);
+  assert.equal(treeOf("/code/app", trees), null);
+  assert.equal(treeOf("/code/app/feat/login/src", trees).branch, "feat/login");
+  assert.equal(treeOf("/code/app/main/.worktrees/v1", trees).path, "/code/app/main/.worktrees/v1");
+  assert.equal(treeOf("/code/app/mainly", trees), null);
+  assert.equal(treeFor({ headRefName: "main", isCrossRepository: true }, trees), null);
+  assert.equal(treeFor({ headRefName: "feat/login" }, trees).path, "/code/app/feat/login");
+});
+
+test("a worktree with work in it is kept", () => {
+  assert.equal(keeps({ facts: facts("a") }), null);
+  assert.match(keeps({ facts: facts("a", { untracked: 1 }) }), /1 file in its worktree isn't committed/);
+  assert.match(keeps({ facts: facts("a", { remote_ahead: 2 }) }), /aren't pushed/);
+  assert.match(keeps({ facts: facts("a", { remote_ahead: null }) }), /aren't pushed/);
+  assert.ok(keeps({ facts: null }));
+});
+
+const PR = { number: 7, headRefName: "feat/login", headRefOid: "abc" }, WHERE = { repo: "me/app", folder: "/code/app" };
+async function carried(act, answers = {}) {
+  const calls = [];
+  const said = await carryOut(async (program, args) => {
+    const line = [program, ...args].join(" ");
+    calls.push(line);
+    const answer = Object.entries(answers).find(([start]) => line.startsWith(start))?.[1] ?? "";
+    if (answer instanceof Error) throw answer;
+    return answer;
+  }, WHERE, PR, act);
+  return { calls, said };
+}
+
+test("a merge pins the commit and removes the worktree only once GitHub merged it", async () => {
+  const act = { kind: "merge", method: "squash", deleteBranch: true, removeTree: true };
+  const merge = "gh pr merge --squash --match-head-commit abc --delete-branch 7 -R me/app", view = "gh pr view --json state 7 -R me/app";
+  const done = await carried(act, { "gh pr view": '{"state":"MERGED"}' });
+  assert.deepEqual(done, { calls: [merge, view, "daft remove --local feat/login"], said: undefined });
+  const queued = await carried(act, { "gh pr view": '{"state":"OPEN"}' });
+  assert.deepEqual(queued.calls, [merge, view]);
+  assert.match(queued.said, /hasn't merged it yet/);
+  const refused = await carried(act, { "gh pr view": '{"state":"MERGED"}', daft: new Error("uncommitted changes") });
+  assert.match(refused.said, /stayed. uncommitted changes/);
+  await assert.rejects(carried(act, { "gh pr merge": new Error("head changed") }), /head changed/);
+  assert.deepEqual((await carried({ kind: "merge", method: "rebase" })).calls, ["gh pr merge --rebase --match-head-commit abc 7 -R me/app"]);
+});
+
+test("the other actions are one call each", async () => {
+  assert.deepEqual((await carried({ kind: "ready" })).calls, ["gh pr ready 7 -R me/app"]);
+  assert.deepEqual((await carried({ kind: "base", base: "main" })).calls, ["gh pr edit --base main 7 -R me/app"]);
+});
+
+test("links and times", () => {
+  assert.equal(compareUrl({ url: "https://github.com/me/app", defaultBranchRef: { name: "main" } }, "fix/a#b"), "https://github.com/me/app/compare/main...fix/a%23b?expand=1");
+  assert.deepEqual([38000, 158000, 3720000].map(span), ["38s", "2m 38s", "1h 2m"]);
+  assert.equal(ago("2026-01-01T00:00:00Z", Date.parse("2026-01-15T00:00:00Z")), "2w");
+});

@@ -1,0 +1,21 @@
+[tools]
+node = "24"
+
+[tasks.test]
+description = "Test what the pane decides"
+run = "node --test tests/*.test.js"
+
+[tasks.check]
+description = "Load both mods in Herdr and draw each state of the pane"
+run = "node scripts/check.js"
+
+[tasks.install]
+description = "Copy both mods into Herdr"
+depends = ["test", "check"]
+# mod.json first: Herdr docks a mod without one into the shown layout.
+run = '''
+for m in prs prs-toggle; do
+  to="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/$m"
+  mkdir -p "$to" && cp "mods/$m/mod.json" "$to/" && cp -R "mods/$m/." "$to/"
+done
+'''
