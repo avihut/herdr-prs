@@ -28,8 +28,8 @@ try {
   writeFileSync(join(temp, "host.js"), `import { data } from "./states.js";
 export { theme, setShared, home, openOverlay, closeOverlay, run } from "herdr";
 export const spaces = () => data.spaces, panes = () => data.panes, focused = () => data.focused;
-export const settings = () => ({ dark: true, zoom: 1 }), window = () => null, shared = () => null;
-export const props = () => ({ url: "https://github.com/me/app/pull/7" }), exec = () => new Promise(() => {});`);
+export const settings = () => ({ dark: true, zoom: 1 }), shared = () => null;
+export const props = () => data.props, exec = () => new Promise(() => {});`);
   const { states } = await import(pathToFileURL(join(temp, "states.js")));
   const names = Object.keys(states), GROUP = 6; // all of them don't fit in one frame's time
   for (let at = 0; at < names.length; at += GROUP) {
@@ -37,11 +37,12 @@ export const props = () => ({ url: "https://github.com/me/app/pull/7" }), exec =
     writeFileSync(join(temp, "main.js"), `import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import Prs from "./pane.js";
-import { states } from "./states.js";
+import { data, states } from "./states.js";
 export default class States extends Prs {
   init(p, cx) { super.init(p, cx); this.handle = cx.focus_handle(); }
   render(cx) {
     return v_flex().children(${JSON.stringify(group)}.map((name) => {
+      data.props = null; // what Herdr gives a pane
       Object.assign(this, { menu: false, tab: "prs", open: null, detail: null, detailError: null, confirm: null, more: false, busy: null, notes: {}, inbox: null, inboxError: null, projects: null, pinned: false });
       try { states[name](this); return div().id(name).h(700).child(super.render(cx)); }
       catch (e) { throw new Error(name + ": " + e.message); }

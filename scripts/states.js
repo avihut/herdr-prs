@@ -30,6 +30,8 @@ export const states = {
   loading: (v) => { v.r = undefined; },
   first: (v) => { v.r = make({ repo: null, prs: [], issues: [], trees: [], facts: [], listed: false }); },
   listing: (v) => { v.r = make({ prs: [], listed: false }); },
+  due: (v) => { v.r = make({ next: 0, treesNext: 0 }); v.inboxAt = 0; },
+  knownFolder: (v) => { v.r = undefined; v.where = null; v.found.set(JSON.stringify(["/code/app/feat/login", null, null]), { folder: "/code/app" }); },
   list: (v) => { v.r = make({ closed: [{ ...login, number: 2, state: "MERGED", mergedAt: login.updatedAt, headRefName: "old/idea" }], showClosed: true }); v.notes = { 8: "daft isn't installed here." }; },
   noPrs: (v) => { v.r = make({ prs: [] }); },
   noDaft: (v) => { v.r = make({ prs: [], trees: worktrees(porcelain), facts: [], daft: false }); },
@@ -49,5 +51,5 @@ export const states = {
   readOnly: (v) => { v.r = make({ repo: { ...repo, viewerPermission: "READ" } }); read(v, login); },
   elsewhere: (v) => { v.r = make(); read(v, login); v.open.repo = "me/other"; },
   issue: (v) => { v.r = make(); v.open = { kind: "issues", number: 3, item: issue }; v.detail = { ...issue, body: "", checks: [], comments: [] }; },
-  menu: (v) => { v.menu = true; },
+  menu: (v) => { v.menu = true; data.props = { role: "menu", url: login.url }; },
 };

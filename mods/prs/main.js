@@ -6,7 +6,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "gpui-base";
-import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, window, home, openOverlay, closeOverlay } from "herdr";
+import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, home, openOverlay, closeOverlay } from "herdr";
 import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut } from "./lib.js";
 
 const MOD = "prs", WIDTH = 496;
@@ -59,15 +59,7 @@ export default class Prs extends View {
     this.query = InputState.new({ placeholder: "Find a project" });
     this.query.on("change", (_e, cx) => { this.at = 0; cx.notify(); });
     this.query.on("submit", (_e, cx) => this.pin(this.matching()[this.at], cx));
-    cx.timer.every(3000, (cx) => this.tick(cx));
-    this.tick(cx);
-  }
-
-  // Timers keep running in a tab that isn't shown, and those copies shouldn't call GitHub.
-  // shortcut: a copy docked in a layout block always counts as shown, look at the layout if it's ever docked.
-  visible() {
-    const mine = panes().find((p) => p.pane === props()?.pane);
-    return window()?.visible !== false && (!mine || mine.tab === focused()?.tab);
+    cx.timer.every(3000, (cx) => cx.notify()); // render starts what is due
   }
 
   // Where the terminal looked at last is. This pane has no folder, so a click in it changes nothing.
@@ -79,8 +71,10 @@ export default class Prs extends View {
     return (this.last = { tab: f?.tab, space: space?.id, cwd: term?.cwd || f?.cwd || space?.folder || null, on });
   }
 
+  // Called by render alone: Herdr draws only what is on screen, so a pane in another tab or
+  // a hidden window asks GitHub for nothing, though its timer runs on. What it starts can't call
+  // cx.notify() before its first await: Herdr refuses that while drawing.
   tick(cx) {
-    if (!this.visible()) return;
     this.locate(cx);
     const r = this.r, now = Date.now();
     if (r && !r.loading && now >= r.next) this.load(r, cx);
@@ -94,6 +88,7 @@ export default class Prs extends View {
     if (where === this.where) return;
     this.where = where; this.cwd = cwd;
     cx.spawn(async (cx) => {
+      await null;
       let at = this.found.get(where);
       if (!at) {
         const git = cwd ? await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }).catch(() => null) : null;
@@ -109,7 +104,6 @@ export default class Prs extends View {
       this.pinned = Boolean(at?.pinned);
       if (!r) await this.loadProjects(on);
       cx.notify();
-      this.tick(cx);
     });
   }
 
@@ -145,7 +139,6 @@ export default class Prs extends View {
         cx.notify();
       }
     });
-    cx.notify();
   }
 
   // git names the worktrees at once; daft's facts about them take seconds in a large repository.
@@ -216,7 +209,7 @@ export default class Prs extends View {
     const { space } = this.place();
     if (path) this.pins[space] = path; else delete this.pins[space];
     localStorage.setItem("pins", JSON.stringify(this.pins));
-    this.locate(cx); cx.notify();
+    cx.notify();
   }
 
   // ---- actions
@@ -584,8 +577,9 @@ export default class Prs extends View {
       })))
       .when(Boolean(url), (e) => e.child(this.iconButton("web", "external", "Open on GitHub", t, (cx) => cx.open_url(url))))
       .child(this.iconButton("refresh", "refresh", "Refresh", t, (cx) => {
-        if (r) { this.load(r, cx, true); if (!r.reading) this.readTrees(r, cx); } else { this.where = null; this.tick(cx); }
+        if (r) { this.load(r, cx, true); if (!r.reading) this.readTrees(r, cx); } else this.where = null;
         if (!this.inboxLoading) this.loadInbox(cx);
+        cx.notify();
       }, Boolean(r?.loading || this.inboxLoading)));
   }
 
@@ -595,21 +589,24 @@ export default class Prs extends View {
     return h_flex().h(38).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border).children(Object.entries(NAMES).map(([id, label]) => {
       const on = this.tab === id;
       return Button.new(`tab-${id}`).h(26).px(9).gap(6).flex().flex_none().items_center().rounded(6).cursor_pointer().text_size(12).font_medium().bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { this.tab = id; localStorage.setItem("tab", id); this.tick(cx); cx.notify(); }).child(label).child(div().text_size(11).text_color(t.muted).child(String(counts[id])));
+        .on_click((_e, cx) => { this.tab = id; localStorage.setItem("tab", id); cx.notify(); }).child(label).child(div().text_size(11).text_color(t.muted).child(String(counts[id])));
     }));
   }
 
-  // The toggle opened this copy: give back what it has past its width of the half a split takes.
+  // The toggle named the tab it opened this copy in, since a pane isn't told its own id. Name it,
+  // and give back what it has past its width of the half a split takes.
   fit(size) {
-    if (!shared("prs.fit") || !props()?.pane) return;
-    run("pane.rename", { pane: props().pane, name: "Pull requests" });
-    if (Date.now() - shared("prs.fit") < 5000 && size.width / settings().zoom > WIDTH + 40) run("pane.resize", { direction: "right", pane: props().pane, px: Math.round(size.width / settings().zoom - WIDTH) });
+    const tab = shared("prs.fit"), mine = tab && panes().find((p) => p.mod === MOD && p.tab === tab);
+    if (!mine) return;
     setShared("prs.fit", null);
+    run("pane.rename", { pane: mine.pane, name: "Pull requests" });
+    const spare = Math.round(size.width / settings().zoom - WIDTH);
+    if (spare > 40) run("pane.resize", { direction: "right", pane: mine.pane, px: spare });
   }
 
   render(cx) {
     if (this.menu) return this.menuView();
-    if (this.visible()) this.locate(cx);
+    this.tick(cx);
     const t = theme(), r = this.r;
     this.byTree = r ? this.spacesByTree() : new Map();
     return v_flex().id("prs").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).on_size_change((size) => this.fit(size))

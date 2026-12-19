@@ -10,7 +10,7 @@ export default class PrsToggle extends View {
     const { tab, pane } = focused() ?? {}, open = panes().find((p) => p.tab === tab && p.mod === "prs");
     if (open) run("pane.close", { pane: open.pane });
     else {
-      setShared("prs.fit", Date.now()); // a split takes half the tab: the new pane narrows itself
+      setShared("prs.fit", tab); // a split takes half the tab: the new pane narrows itself
       run("pane.split", { direction: "right", mod: "prs" });
       if (pane) run("pane.focus", { pane }); // nothing in it is typed: leave the keyboard in the terminal
     }

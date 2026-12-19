@@ -34,7 +34,7 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 
 - `mods/prs` is the pane. `lib.js` holds the decisions and imports nothing, so Node can test it. Role `menu` (`props { role: "menu", url }`) is the right-click menu.
 - `mods/prs-toggle` draws nothing. It opens or closes the pane, then closes itself. `mod.open` runs it, so a key, a button and the palette share one action.
-- From `herdr`: `spaces`, `panes`, `focused`, `exec`, `run`, `theme`, `settings`, `props`, `shared`, `setShared`, `window`, `openOverlay`, `closeOverlay`. Commands: `pane.split`, `pane.close`, `pane.resize`, `space.new`, `space.select`, `mod.open`.
+- From `herdr`: `spaces`, `panes`, `focused`, `exec`, `run`, `theme`, `settings`, `props`, `shared`, `setShared`, `home`, `openOverlay`, `closeOverlay`. Commands: `pane.split`, `pane.close`, `pane.resize`, `space.new`, `space.select`, `mod.open`.
 - Programs: `git`, `gh`, and `daft` if it's there, on the space's machine. "For you" always asks this computer's `gh`.
 - `shared("space.colors")` gives the avatars the sidebar's colors.
 
@@ -45,7 +45,7 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 - With a merge queue, `gh pr merge` succeeds before anything is merged. Ask for the state before removing a worktree.
 - A fork's branch can have the name of one of yours. Match worktrees only to pull requests from the repository itself.
 - `daft list` takes seconds in a large repository. Show git's list at once and add the facts when they come. Write `--columns=-pr` with the equals sign.
-- A hidden pane's timers keep running. Check that the pane's tab is the shown one before calling GitHub.
+- A hidden pane's timers keep running, and a pane isn't told its own id (`props()` is null). Herdr draws only what's on screen, so start every call from `render` and let the timer only ask for a redraw.
 - A click in the pane moves the focus to it, and it has no folder. Keep the last terminal's, or the list jumps to another repository.
 - `herdr-app check` draws only the first frame, so `scripts/check.js` draws each state with made-up data, six at a time: a frame has a time limit.
 - Limits: the 50 newest of each list, 20,000 characters of a description or comment.
