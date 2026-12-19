@@ -8,7 +8,7 @@ A pane beside your terminals with the pull requests of the repository you're wor
 
 The pane is about 496px wide, on the theme's `background`, in the UI font at 13px. Secondary text is 11.5 to 12px in `muted`. Branch and check names use the terminal font at 12px.
 
-1. **Header, 42px.** Back and forward, then the owner in `muted` and the repository in semibold, 14px. The owner is a button: it shows all the projects. At the right, 26px icon buttons: open on GitHub, refresh (it turns while loading).
+1. **Header, 42px.** The owner in `muted` and the repository in semibold, 14px. The owner is a button: it shows all the projects. At the right, 26px icon buttons: open on GitHub, back, forward, refresh (it turns while loading). Those that come and go stand before back and forward, so these two never move.
 2. **Tabs, 38px.** Pull requests, Issues and For you, 26px high, the shown one on `selected`. Each count sits in a 16px pill of `foreground` at 12%. Over the projects there are two: Projects and For you.
 3. **The list.**
    - **This worktree**: its pull request, expanded the first time.

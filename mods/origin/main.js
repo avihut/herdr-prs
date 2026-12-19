@@ -623,13 +623,14 @@ export default class Origin extends View {
           .on_click((_e, cx) => { this.at = 0; this.go({ all: true, tab: "prs" }, cx); }).child(owner || "Projects") : this.bar(44, t, 11).flex_none().mx(4),
         div().flex_none().text_color(t.muted).child("/"), div().flex_1().min_w(0).pl(4).truncate().font_semibold().child(name)];
     return h_flex().h(42).flex_none().px(8).gap(2).items_center().text_size(14).when(Boolean(open), (e) => e.border_b(1).border_color(t.border))
-      .child(this.iconButton("back", "back", "Back", t, (cx) => this.travel("past", cx), { off: !this.trail.past.length }))
-      .child(this.iconButton("forward", "forward", "Forward", t, (cx) => this.travel("future", cx), { off: !this.trail.future.length }))
-      .child(h_flex().flex_1().min_w(0).pl(open || list || r === undefined ? 4 : 0).items_center().children(title)) // the owner's button has its own 4
+      .child(h_flex().flex_1().min_w(0).pl(open || list || r === undefined ? 8 : 4).items_center().children(title)) // the owner's button has its own 4
       .when(Boolean(open), (e) => e.child(this.iconButton("copy", this.copied ? "check" : "link", "Copy link", t, (cx) => {
         cx.write_to_clipboard(url); this.copied = true; cx.notify(); cx.timer.after(1500, (cx) => { this.copied = false; cx.notify(); });
       })))
       .when(Boolean(url), (e) => e.child(this.iconButton("web", "external", "Open on GitHub", t, (cx) => cx.open_url(url))))
+      // After the buttons that come and go, so they hold still while you click through.
+      .child(this.iconButton("back", "back", "Back", t, (cx) => this.travel("past", cx), { off: !this.trail.past.length }))
+      .child(this.iconButton("forward", "forward", "Forward", t, (cx) => this.travel("future", cx), { off: !this.trail.future.length }))
       .child(this.iconButton("refresh", "refresh", "Refresh", t, (cx) => {
         if (r) { this.load(r, cx, true); if (!r.reading) this.readTrees(r, cx); } else this.where = null;
         if (list) this.projectsAt = 0;
