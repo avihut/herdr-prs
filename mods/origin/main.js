@@ -15,6 +15,7 @@ const LIMIT = 50; // rows asked of each list
 const BODY = 20000; // characters of a description or comment drawn
 const TIMEOUT = 30000, HOOKS = 600000; // daft runs a repository's setup hooks, which install things
 const RUNNING = 15000, IDLE = 60000, SLOW = 120000; // reload after: checks running, nothing running, the rest
+const TURN = 1300; // ms for a spinner's turn. Herdr draws 30 steps a second, so a quicker one is seen to jump
 const REPO = "nameWithOwner,url,defaultBranchRef,viewerPermission,deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed,issues";
 const OPEN = "number,title,author,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,url,updatedAt,additions,deletions,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,labels";
 const READ = { prs: `${OPEN},body,createdAt,changedFiles,comments,reviews`, issues: "number,title,body,author,state,createdAt,updatedAt,labels,comments,url" };
@@ -339,7 +340,7 @@ export default class Origin extends View {
   iconButton(id, name, label, t, onClick, { spin, off } = {}) {
     const glyph = svg(`mods/${MOD}/${name}.svg`).size(14);
     return Button.new(id).size(26).flex().flex_none().items_center().justify_center().rounded(6).text_color(off ? t.border : t.muted).accessibility_label(label).tooltip(label).disabled(Boolean(off))
-      .when(!off, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })).child(spin ? glyph.spin(900) : glyph);
+      .when(!off, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })).child(spin ? glyph.spin(TURN) : glyph);
   }
 
   // Stands in for text that is on its way, in the place and size the text will have.
@@ -355,7 +356,7 @@ export default class Origin extends View {
   }
 
   stateIcon(state, t, size) {
-    if (state === "pending") return icon("spinner", size, t.working).spin(900);
+    if (state === "pending") return icon("spinner", size, t.working).spin(TURN);
     const [name, color] = { pass: ["circle-check", t.ansi2], fail: ["circle-x", red(t)], skip: ["circle-minus", t.muted], none: ["pr", t.muted] }[state];
     return icon(name, size, color);
   }
@@ -366,7 +367,7 @@ export default class Origin extends View {
     return Button.new(`${key}-${s.id}`).h(26).pl(4).pr(s.status ? 7 : 4).gap(6).flex().flex_none().items_center().rounded(7).border_1().border_color(t.border).cursor_pointer()
       .accessibility_label(`Go to ${s.name}`).tooltip(s.status ? `${s.name}: ${s.status}` : s.name).hover((e) => e.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); run("space.select", { id: s.id }); })
       .child(div().size(18).flex().items_center().justify_center().rounded(5).bg(color.startsWith("#") ? color : AVATAR[color] ?? t[color]).text_color("#ffffff").text_size(10.5).font_semibold().child([...s.name][0]?.toUpperCase() ?? "?"))
-      .when(s.status === "working", (e) => e.child(icon("spinner", 11, t.working).spin(900)))
+      .when(s.status === "working", (e) => e.child(icon("spinner", 11, t.working).spin(TURN)))
       .when(Boolean(s.status) && s.status !== "working", (e) => e.child(div().size(7).rounded(4).border_1().border_color(s.status === "idle" ? t.muted : t[s.status]).when(s.status !== "idle", (d) => d.bg(t[s.status]))));
   }
   chips(tree, key, t) {
@@ -417,7 +418,7 @@ export default class Origin extends View {
   note(pr, t) {
     const busy = this.busy?.number === pr.number ? this.busy.text : null, note = this.notes[pr.number];
     if (!busy && !note) return [];
-    return [h_flex().gap(8).items_start().text_size(12).text_color(busy ? t.muted : red(t)).children(busy ? [icon("spinner", 13, t.working).spin(900)] : []).child(div().flex_1().min_w(0).child(busy ?? note))];
+    return [h_flex().gap(8).items_start().text_size(12).text_color(busy ? t.muted : red(t)).children(busy ? [icon("spinner", 13, t.working).spin(TURN)] : []).child(div().flex_1().min_w(0).child(busy ?? note))];
   }
 
   prRow(r, pr, t) {

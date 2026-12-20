@@ -33,7 +33,7 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 - Merging, marking as ready and changing the base all ask first. From a row, the button opens the pull request with the question already asked.
 - The button names what stands in the way: "4 checks failing", "Conflicts", "Needs review", "Behind its base", "Draft".
 - `ctrl-shift-g` opens the pane at the right of the shown tab and closes it.
-- Only the icons of running work turn, with `.spin()`, and only loading bars pulse, with `.loop()`.
+- Only the icons of running work turn, with `.spin(1300)`. It's drawn about 30 times a second, so the ring has a tail that fades over most of a turn and the steps don't show. These are the only things that turn, and only loading bars pulse, with `.loop()`.
 
 ## Built from
 
