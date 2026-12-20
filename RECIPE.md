@@ -8,7 +8,7 @@ A pane beside your terminals with the pull requests of the repository you're wor
 
 The pane is about 496px wide, on the theme's `background`, in the UI font at 13px. Secondary text is 11.5 to 12px in `muted`. Branch and check names use the terminal font at 12px.
 
-1. **Header, 42px.** The owner in `muted` and the repository in semibold, 14px. The owner is a button: it shows all the projects. At the right, 26px icon buttons: open on GitHub, back, forward, refresh (it turns while loading). Those that come and go stand before back and forward, so these two never move.
+1. **Header, 42px.** The owner in `muted` and the repository in semibold, 14px. The owner is a button: it shows all the projects. While a pull request or an issue is read, its number follows and the repository is a button too, back to its list: `owner / repository / #12`. At the right, 26px icon buttons: open on GitHub, back, forward, refresh (it turns while loading). Those that come and go stand before back and forward, so these two never move.
 2. **Tabs, 38px.** Pull requests, Issues and For you, 26px high, the shown one on `selected`. Each count sits in a 16px pill of `foreground` at 12%. Over the projects there are two: Projects and For you.
 3. **The list.**
    - **This worktree**: its pull request, expanded the first time.
@@ -16,7 +16,7 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
    - Expanded, a row becomes a card: all its labels, the failing and running checks with their times, one line for the rest ("12 passed, 3 skipped", with a down arrow) that opens them and then says "Show fewer" with an up arrow and no status, and a row of buttons.
    - **Worktrees without a PR**: the branch, then uncommitted files in orange, commits ahead and behind, whether it's pushed, and the age of the last commit. At the right, the spaces open in it as 18px avatars with a status mark, or **Open**.
    - **Closed and merged**, folded.
-4. **One pull request.** Its number in the header, with copy link. The title at 17px, its state, author, files and lines, then a card with three parts: the branch and its base, the worktree, and the checks. Below it the description and the conversation as Markdown. A bar at the bottom says whether it can be merged and has the button.
+4. **One pull request.** Its number ends the path in the header, with copy link. The title at 17px, its state, author, files and lines, then a card with three parts: the branch and its base, the worktree, and the checks. Below it the description and the conversation as Markdown. A bar at the bottom says whether it can be merged and has the button.
 5. **A confirmation** takes the bar's place, on `surface`: the question, two checkboxes, and two buttons.
 6. **A space that isn't in a repository** gets "Which project is this space for?" with a filter and the projects. The same list is behind the owner's name. It has two parts: **On this computer**, then **Only on GitHub** with the names in `muted` and the archived ones last.
    - The icon says where a project is: a book when it's cloned here, a laptop when it has no remote, a cloud when it's only on GitHub, a box when it's archived there.

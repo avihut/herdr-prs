@@ -210,6 +210,12 @@ export default class Origin extends View {
   }
 
   // git names the worktrees at once; daft's facts about them take seconds in a large repository.
+  // The clone here of a repository on GitHub, or the one there.
+  named(name) {
+    const here = this.projects?.find((p) => p.origin?.name === name);
+    return here ? this.repo(this.projectsOn, here.path) : this.repo(null, name);
+  }
+
   readTrees(r, cx) {
     if (!r.folder) return;
     r.reading = this;
@@ -754,16 +760,18 @@ export default class Origin extends View {
   }
 
   header(t) {
-    const r = this.r, open = this.open, list = !open && (this.all || r === null), [owner, name] = (r?.repo?.nameWithOwner ?? r?.name ?? `/${r?.folder.split("/").pop() ?? ""}`).split("/");
+    const r = this.r, open = this.open, list = !open && (this.all || r === null), [owner, name] = (open?.repo ?? r?.repo?.nameWithOwner ?? r?.name ?? `/${r?.folder.split("/").pop() ?? ""}`).split("/");
     const url = open ? (this.detail ?? open.item).url : !list && r?.repo ? `${r.repo.url}/${this.tab === "issues" ? "issues" : "pulls"}` : null;
-    const title = open ? [div().flex_1().min_w(0).truncate().font_semibold().child(`${open.repo ?? ""}#${open.number}`)]
-      : list ? [div().flex_1().font_semibold().child(this.tab === "foryou" ? NAMES.foryou : "Projects")]
-      : r === undefined ? [this.bar(130, t, 11), div().flex_1()]
-      : [owner || r.error ? Button.new("all").h(24).px(4).flex().flex_none().items_center().rounded(5).cursor_pointer().text_color(t.muted).accessibility_label("All projects").tooltip("All projects").hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .on_click((_e, cx) => { this.at = 0; this.go({ all: true, tab: "prs" }, cx); }).child(owner || "Projects") : this.bar(44, t, 11).flex_none().mx(4),
-        div().flex_none().text_color(t.muted).child("/"), div().flex_1().min_w(0).pl(4).truncate().font_semibold().child(name)];
+    const slash = () => div().flex_none().text_color(t.muted).child("/");
+    const crumb = (id, said, says, to) => Button.new(id).h(24).px(4).flex().min_w(0).items_center().rounded(5).cursor_pointer().text_color(t.muted).accessibility_label(says).tooltip(says).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { this.at = 0; this.go({ open: null, detail: null, ...to() }, cx); }).child(div().truncate().child(said));
+    const title = list ? [div().flex_1().font_semibold().child(this.tab === "foryou" ? NAMES.foryou : "Projects")]
+      : r === undefined && !open ? [this.bar(130, t, 11), div().flex_1()]
+      : [owner || r.error ? crumb("all", owner || "Projects", "All projects", () => ({ all: true, tab: "prs" })) : this.bar(44, t, 11).flex_none().mx(4), slash(),
+        ...(open ? [crumb("repo", name, `${NAMES[open.kind]} of ${name}`, () => ({ all: false, tab: open.kind, r: open.repo ? this.named(open.repo) : r })), slash(), div().flex_none().pl(4).font_semibold().child(`#${open.number}`), div().flex_1()]
+          : [div().flex_1().min_w(0).pl(4).truncate().font_semibold().child(name)])];
     return h_flex().h(42).flex_none().px(8).gap(2).items_center().text_size(14).when(Boolean(open), (e) => e.border_b(1).border_color(t.border))
-      .child(h_flex().flex_1().min_w(0).pl(open || list || r === undefined ? 8 : 4).items_center().children(title)) // the owner's button has its own 4
+      .child(h_flex().flex_1().min_w(0).pl(list || (r === undefined && !open) ? 8 : 4).items_center().children(title)) // the owner's button has its own 4
       .when(Boolean(open), (e) => e.child(this.iconButton("copy", this.copied ? "check" : "link", "Copy link", t, (cx) => {
         cx.write_to_clipboard(url); this.copied = true; cx.notify(); cx.timer.after(1500, (cx) => { this.copied = false; cx.notify(); });
       })))
