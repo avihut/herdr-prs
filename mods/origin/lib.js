@@ -170,12 +170,32 @@ export function withClones(known, printed) {
   return [...known.map((p) => ({ ...p, remote: rows.get(p.path)?.remote })), ...others].sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)); // Herdr's localeCompare puts capitals first
 }
 
+const outsideCode = (markdown, change) => markdown.split(/(^ {0,3}```[\s\S]*?^ {0,3}```)/m).map((part, i) => (i % 2 ? part : change(part))).join("");
+
+// Herdr draws no pictures from the web in Markdown, and leaves a gap. Link to one by its description, or say that if it's in a link already.
+export const unpictured = (markdown) => outsideCode(markdown, (part) => part
+  .replace(/!\[([^\]]*)\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])(?=\s*\])/g, "$1")
+  .replace(/!\[([^\]]*)\](\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])/g, (_all, says, to) => `[${says || "Picture"}]${to}`)
+  .replace(/<img\b[^>]*>/gi, (tag) => /\balt=(["'])(.*?)\1/i.exec(tag)?.[2] ?? ""));
+
+// A README's links and pictures are relative to its file.
+export function absolute(markdown, url, path) {
+  const folder = path.slice(0, path.lastIndexOf("/") + 1);
+  const full = (to) => (/^([a-z][a-z\d+.-]*:|\/\/)/i.test(to) ? to : to.startsWith("#") ? url + to
+    : `${url}/${/\.(png|jpe?g|gif|svg|webp)$/i.test(to) ? "raw" : "blob"}/HEAD/${to.startsWith("/") ? to.slice(1) : folder + to.replace(/^\.\//, "")}`);
+  return outsideCode(markdown, (part) => part.replace(/(\]\(\s*<?|\b(?:src|srcset|href)=["']|^ {0,3}\[[^\]]+\]:\s*<?)([^\s)"'>]+)/gm, (_all, before, to) => before + full(to)));
+}
+
+// What a row needs to know of a repository on GitHub. GitHub's name wins: a remote can have an old one.
+export const ABOUT = 'nameWithOwner visibility isFork parent{nameWithOwner} pullRequests(states:OPEN){totalCount} refs(refPrefix:"refs/heads/"){totalCount}';
+export const aboutOf = (repo) => ({ name: repo.nameWithOwner, visibility: repo.visibility, fork: repo.isFork && (repo.parent?.nameWithOwner ?? true), prs: repo.pullRequests.totalCount, branches: repo.refs?.totalCount ?? 0 });
+
 // One question for all of them, which costs GitHub no more than one for each.
 // shortcut: not split up, do that when someone has hundreds of projects.
-export const countsQuery = (repos) => `{${repos.map((r, i) => (r ? `r${i}:repository(owner:"${r.owner}",name:"${r.name}"){nameWithOwner pullRequests(states:OPEN){totalCount} refs(refPrefix:"refs/heads/"){totalCount}}` : "")).filter(Boolean).join(" ")}}`;
+export const countsQuery = (repos) => `{${repos.map((r, i) => (r ? `r${i}:repository(owner:"${r.owner}",name:"${r.name}"){${ABOUT}}` : "")).filter(Boolean).join(" ")}}`;
 
-// Per project: null without a GitHub remote, only its name when GitHub has no answer. GitHub's name wins: a remote can have an old one.
+// Per project: null without a GitHub remote, only its name when GitHub has no answer.
 export const countsFrom = (repos, data) => repos.map((r, i) => {
   const found = data?.[`r${i}`];
-  return r && (found ? { name: found.nameWithOwner, prs: found.pullRequests.totalCount, branches: found.refs?.totalCount ?? 0 } : { name: `${r.owner}/${r.name}` });
+  return r && (found ? aboutOf(found) : { name: `${r.owner}/${r.name}` });
 });

@@ -8,7 +8,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "gpui-base";
 import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, home, openOverlay, closeOverlay } from "herdr";
-import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, login, reviewers, conversation } from "./lib.js";
+import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, login, reviewers, conversation, ABOUT, aboutOf, absolute, unpictured } from "./lib.js";
 
 const MOD = "origin", WIDTH = 496;
 const LIMIT = 50; // rows asked of each list
@@ -17,13 +17,13 @@ const TIMEOUT = 30000, HOOKS = 600000; // daft runs a repository's setup hooks, 
 const RUNNING = 15000, IDLE = 60000, SLOW = 120000; // reload after: checks running, nothing running, the rest
 const TURN = 1300; // ms for a spinner's turn. Herdr draws 30 steps a second, so a quicker one is seen to jump
 const SLIDE = 200; // ms for a pull request's card to open or close
-const REPO = "nameWithOwner,url,defaultBranchRef,viewerPermission,deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed,issues";
+const REPO = "nameWithOwner,url,defaultBranchRef,viewerPermission,deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed,issues,description,visibility,isFork,parent,isArchived,stargazerCount,primaryLanguage";
 const OPEN = "number,title,author,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,url,updatedAt,additions,deletions,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,labels";
 const READ = { prs: `${OPEN},body,createdAt,changedFiles,comments,reviews,reviewRequests,assignees`, issues: "number,title,body,author,state,createdAt,updatedAt,labels,comments,url" };
 // Comments on the code, which gh pr view doesn't have. shortcut: the first 100 threads and 50 comments in each, page when that's too few
 const THREADS = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{id isResolved isOutdated path line originalLine comments(first:50){nodes{author{login} body createdAt pullRequestReview{id}}}}}}}}";
 const THREAD = "[.data.repository.pullRequest.reviewThreads.nodes[]|{id,resolved:.isResolved,outdated:.isOutdated,path,line:(.line//.originalLine),comments:[.comments.nodes[]|{author,body,createdAt,review:.pullRequestReview.id}]}]";
-const NAMES = { prs: "Pull requests", issues: "Issues", foryou: "For you" };
+const NAMES = { prs: "Pull requests", issues: "Issues", about: "About", foryou: "For you" };
 const REVIEW = { APPROVED: ["Approved", "ansi2"], CHANGES_REQUESTED: ["Changes requested", "ansi1"], REVIEW_REQUIRED: ["Review required", "muted"] };
 // A reviewer's verdict: icon, color, words.
 const VERDICT = {
@@ -37,6 +37,12 @@ const CLAIM = ["review", "mentions", "mine", "assigned"]; // an item in several 
 const QUERY = `query(${GROUPS.map(([id]) => `$${id}:String!`).join(",")}){${GROUPS.map(([id]) => `${id}:search(query:$${id},type:ISSUE,first:${LIMIT}){nodes{...I}}`).join(" ")}}
 fragment I on Node{__typename ... on Issue{number title url state updatedAt author{login} repository{nameWithOwner} labels(first:5){nodes{name color}}}
 ... on PullRequest{number title url state updatedAt isDraft reviewDecision author{login} repository{nameWithOwner} labels(first:5){nodes{name color}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}`;
+
+// Who can see a repository on GitHub, and whether it's a fork: icon and words.
+const marks = ({ visibility, fork } = {}) => [
+  ...(visibility ? [{ PUBLIC: ["globe", "Public"], INTERNAL: ["lock", "Internal"] }[visibility] ?? ["lock", "Private"]] : []),
+  ...(fork ? [["fork", fork === true ? "A fork" : `Forked from ${fork}`]] : []),
+];
 
 // The numbers beside a project: id, icon, name in the menu, and what one says when pointed at.
 const COUNTS = [
@@ -60,7 +66,7 @@ const CLONES = `say() { printf '%s\\t%s\\t%s\\n' "$1" "$(git -C "$1" remote get-
 for p; do say "$p"; done
 for p; do dirname "$p"; done | sort -u | while IFS= read -r up; do for d in "$up"/*/; do if [ -d "$d.git" ] && [ ! -L "\${d%/}" ]; then say "\${d%/}"; fi; done; done`;
 const MINE = `query($endCursor:String){viewer{repositories(first:100,after:$endCursor,ownerAffiliations:OWNER,orderBy:{field:NAME,direction:ASC}){pageInfo{hasNextPage endCursor}
-nodes{name nameWithOwner isArchived pullRequests(states:OPEN){totalCount} refs(refPrefix:"refs/heads/"){totalCount}}}}}`;
+nodes{name isArchived ${ABOUT}}}}}`;
 
 // A space's avatar color by its stored name, as the sidebars that draw avatars have it.
 const AVATAR = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -205,6 +211,7 @@ export default class Origin extends View {
           list("pr", "open", OPEN).then((prs) => { r.prs = prs.map((pr) => ({ ...pr, checks: checks(pr.statusCheckRollup) })); r.listed = true; cx.notify(); }),
           slow && list("pr", "closed", "number,title,state,author,headRefName,url,mergedAt,closedAt,labels").then((closed) => { r.closedListed = true; r.closed = closed.map((pr) => ({ ...pr, updatedAt: pr.mergedAt || pr.closedAt })); }),
           slow && list("issue", "open", "number,title,author,labels,updatedAt,url,state").then((issues) => { r.issues = issues; r.issuesListed = true; r.issuesError = null; }, (e) => { r.issuesError = explain(e).body; }),
+          slow && this.readme(r),
         ]);
         r.error = null;
         if (this.r === r && this.open && !this.open.repo) await this.read(r, this.open);
@@ -217,13 +224,22 @@ export default class Origin extends View {
     });
   }
 
-  // git names the worktrees at once; daft's facts about them take seconds in a large repository.
+  async readme(r) {
+    try {
+      const { path, text } = await this.gh(r, ["api", `repos/${r.repo.nameWithOwner}/readme`, "-q", '{path,text:(.content|gsub("\\n";"")|@base64d)}']);
+      r.readme = unpictured(absolute(text, r.repo.url, path)); r.readmeError = null;
+    } catch (e) {
+      if (/HTTP 404/.test(e.message)) { r.readme = ""; r.readmeError = null; } else r.readmeError = explain(e).body;
+    }
+  }
+
   // The clone here of a repository on GitHub, or the one there.
   named(name) {
     const here = this.projects?.find((p) => p.origin?.name === name);
     return here ? this.repo(this.projectsOn, here.path) : this.repo(null, name);
   }
 
+  // git names the worktrees at once; daft's facts about them take seconds in a large repository.
   readTrees(r, cx) {
     if (!r.folder) return;
     r.reading = this;
@@ -281,7 +297,7 @@ export default class Origin extends View {
     const out = await this.call(on, "gh", ["api", "graphql", "--paginate", "-f", `query=${MINE}`, "-q", ".data.viewer.repositories.nodes[]"]);
     return out.split("\n").filter(Boolean).map((line) => JSON.parse(line)).map((r) => ({
       name: r.name, nameWithOwner: r.nameWithOwner, path: r.nameWithOwner, kind: r.isArchived ? "archived" : "github", worktrees: 0,
-      origin: { name: r.nameWithOwner, prs: r.pullRequests.totalCount, branches: r.refs?.totalCount ?? 0 },
+      origin: aboutOf(r),
     })).sort((a, b) => (a.kind === "archived") - (b.kind === "archived")); // the archived last
   }
 
@@ -308,7 +324,8 @@ export default class Origin extends View {
     const repo = open.repo ?? r.repo.nameWithOwner, on = open.repo ? null : r.on, pr = open.kind === "prs", [owner, name] = repo.split("/"), args = [open.kind === "prs" ? "pr" : "issue", "view", String(open.number), "-R", repo, "--json", READ[open.kind]];
     try {
       const [raw, threads] = (await Promise.all([this.call(on, "gh", args), pr ? this.call(on, "gh", ["api", "graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${open.number}`, "-f", `query=${THREADS}`, "-q", THREAD]) : "[]"])).map((out) => JSON.parse(out));
-      const detail = { ...raw, threads, checks: checks(raw.statusCheckRollup) }, key = `${repo}#${open.number}`;
+      const said = (c) => ({ ...c, body: unpictured(c.body ?? "") });
+      const detail = { ...said(raw), comments: raw.comments.map(said), reviews: raw.reviews?.map(said), threads: threads.map((th) => ({ ...th, comments: th.comments.map(said) })), checks: checks(raw.statusCheckRollup) }, key = `${repo}#${open.number}`;
       this.details.delete(key); this.details.set(key, detail);
       if (this.details.size > LIMIT) this.details.delete(this.details.keys().next().value);
       if (this.open === open) { this.detail = detail; this.detailError = null; }
@@ -417,6 +434,7 @@ export default class Origin extends View {
 
   // Stands in for text that is on its way, in the place and size the text will have.
   bar(width, t, height = 9) { return div().w(width).max_w("100%").h(height).rounded(4).bg(`${t.foreground}26`).loop("opacity", { from: 0.35, to: 1, period: 1600 }); }
+  lines(says, t) { return v_flex().id("waiting-text").accessibility_label(says).gap(11).children(["96%", "88%", "92%", "54%"].map((width) => this.bar(width, t))); }
   waiting(what, t, rows = 4) {
     return v_flex().id("waiting").accessibility_label(`Loading ${what}`).children([230, 290, 190, 260, 210, 270].slice(0, rows).map((width, i) => h_flex().px(8).py(9).gap(10).items_start()
       .child(this.bar(15, t, 15).flex_none().rounded(8)).child(v_flex().flex_1().min_w(0).gap(9).pt(3).child(this.bar(width, t, 10)).child(this.bar(90 + (i % 3) * 30, t, 8)))));
@@ -611,6 +629,17 @@ export default class Origin extends View {
       .when(r.issues.length >= LIMIT, (e) => e.child(div().p(8).text_size(11.5).text_color(t.muted).child(`The ${LIMIT} newest`)));
   }
 
+  // A repository's front page.
+  aboutView(r, t) {
+    const { repo, readme } = r, facts = repo && [...marks({ visibility: repo.visibility, fork: repo.isFork && (repo.parent ? `${repo.parent.owner.login}/${repo.parent.name}` : true) }), ...(repo.isArchived ? [["archive", "Archived"]] : []), ...(repo.stargazerCount ? [["star", plural(repo.stargazerCount, "star")]] : [])];
+    if (!repo && r.error) return v_flex().px(8).py(6).child(this.message(r.error, t));
+    return v_flex().id(`origin-about-${repo?.url}`).flex_1().min_h(0).overflow_y_scrollbar().p(16).gap(12)
+      .when(Boolean(repo?.description), (e) => e.child(div().text_size(14).child(repo.description)))
+      .when(Boolean(repo), (e) => e.child(h_flex().pb(14).border_b(1).border_color(t.border).flex_wrap().gap(14).text_size(12).text_color(t.muted)
+        .children(facts.map(([glyph, says]) => h_flex().min_w(0).max_w("100%").gap(5).items_center().child(icon(glyph, 13, t.muted)).child(div().min_w(0).truncate().child(says)))).children(repo.primaryLanguage ? [repo.primaryLanguage.name] : [])))
+      .child(readme ? this.text(`readme-${repo.url}`, readme) : r.readmeError ? div().text_color(red(t)).child(r.readmeError) : readme === "" ? div().text_color(t.muted).child("No README") : this.lines("Loading the README", t));
+  }
+
   forYou(t) {
     const groups = GROUPS.map(([id, title]) => [id, title, this.inbox?.[id] ?? []]).filter(([, , items]) => items.length);
     return v_flex().id("origin-foryou").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6)
@@ -648,7 +677,7 @@ export default class Origin extends View {
           .when(!local && state !== "none", (e) => e.child(line(this.stateIcon(state, t, 14)).child({ pass: "Checks passed", fail: "Checks failing", pending: "Checks running", skip: "Checks skipped" }[state])))))
         .when(!this.detail, (e) => e.child(this.detailError ? div().text_color(red(t)).child(this.detailError) : v_flex().id("waiting").accessibility_label("Loading").gap(16)
           .when(pr, (e) => e.child(v_flex().rounded(9).border_1().border_color(t.border).children([210, 110, 150, 120, 180].map((width, i) => line(this.bar(14, t, 14).flex_none(), !i).child(this.bar(width, t))))))
-          .child(v_flex().gap(11).children(["96%", "88%", "92%", "54%"].map((width) => this.bar(width, t))))))
+          .child(this.lines("Loading the text", t))))
         .when(Boolean(this.detail), (e) => e.child(d.body?.trim() ? this.text(`body-${d.url}`, d.body) : div().text_color(t.muted).child("No description"))
           .child(h_flex().mt(6).pt(14).gap(6).border_t(1).border_color(t.border).text_size(12).text_color(t.muted).child(div().font_medium().child("Conversation")).child(div().text_size(11).child(said.length ? String(said.length) : "")))
           .when(!said.length, (e) => e.child(div().text_color(t.muted).child("No comments yet")))
@@ -740,7 +769,9 @@ export default class Origin extends View {
     const [, glyph, , says] = KINDS.find(([id]) => id === kindOf(p));
     return h_flex().id(`project-${p.path}`).h(36).px(10).gap(10).flex_none().items_center().rounded(7).cursor_pointer().when(i === this.at, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.choose(p, cx))
       .child(div().id(`kind-${p.path}`).flex_none().tooltip(says).accessibility_label(says).child(icon(glyph, 14, t.muted)))
-      .child(div().flex_1().min_w(0).truncate().font_medium().text_color(p.kind ? t.muted : t.foreground).child(p.name)).child(h_flex().flex_none().gap(14).children(this.counts(p, columns, t)));
+      .child(h_flex().flex_1().min_w(0).gap(7).items_center().child(div().min_w(0).truncate().font_medium().text_color(p.kind ? t.muted : t.foreground).child(p.name))
+        .children(marks(p.origin ?? undefined).map(([glyph, says]) => div().id(`${glyph}-${p.path}`).flex_none().opacity(0.7).tooltip(says).accessibility_label(says).child(icon(glyph, 11, t.muted)))))
+      .child(h_flex().flex_none().gap(14).children(this.counts(p, columns, t)));
   }
   ghostRow(width, columns, t) {
     return h_flex().h(36).px(10).gap(10).items_center().child(this.bar(14, t, 14).flex_none()).child(this.bar(width, t)).child(div().flex_1()).children(columns.map(() => this.bar(26, t, 8).flex_none()));
@@ -795,7 +826,7 @@ export default class Origin extends View {
 
   header(t) {
     const r = this.r, open = this.open, list = !open && (this.all || r === null), [owner, name] = (open?.repo ?? r?.repo?.nameWithOwner ?? r?.name ?? `/${r?.folder.split("/").pop() ?? ""}`).split("/");
-    const url = open ? (this.detail ?? open.item).url : !list && r?.repo ? `${r.repo.url}/${this.tab === "issues" ? "issues" : "pulls"}` : null;
+    const url = open ? (this.detail ?? open.item).url : !list && r?.repo ? `${r.repo.url}${{ issues: "/issues", about: "" }[this.tab] ?? "/pulls"}` : null;
     const slash = () => div().flex_none().text_color(t.muted).child("/");
     const crumb = (id, said, says, to) => Button.new(id).h(24).px(4).flex().min_w(0).items_center().rounded(5).cursor_pointer().text_color(t.muted).accessibility_label(says).tooltip(says).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => { this.at = 0; this.go({ open: null, detail: null, ...to() }, cx); }).child(div().truncate().child(said));
@@ -829,8 +860,8 @@ export default class Origin extends View {
     if (list) counts.prs ??= null;
     return h_flex().h(38).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border).children(Object.entries(names).map(([id, label]) => {
       const on = id === "foryou" ? this.tab === id : list ? this.tab !== "foryou" : this.tab === id;
-      return Button.new(`tab-${id}`).h(26).pl(9).pr(counts[id] === undefined ? 9 : 6).gap(6).flex().flex_none().items_center().rounded(6).cursor_pointer().text_size(12).font_medium().bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { if (on) return; localStorage.setItem("tab", id); this.go({ tab: id }, cx); }).child(label).when(counts[id] !== undefined, (e) => e.child(this.pill(counts[id], t)));
+      return Button.new(`tab-${id}`).h(26).pl(9).pr(counts[id] === undefined ? 9 : 6).gap(6).flex().min_w(0).when(id !== "prs", (e) => e.flex_none()).items_center().rounded(6).cursor_pointer().text_size(12).font_medium().bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { if (on) return; localStorage.setItem("tab", id); this.go({ tab: id }, cx); }).child(div().min_w(0).truncate().child(label)).when(counts[id] !== undefined, (e) => e.child(this.pill(counts[id], t)));
     }));
   }
 
@@ -855,7 +886,7 @@ export default class Origin extends View {
       .child(this.header(t))
       .when(Boolean(this.open), (e) => e.child(this.detailView(t)))
       .when(!this.open, (e) => e.child(this.tabs(t)).child(this.tab === "foryou" ? this.forYou(t)
-        : r === null || this.all ? this.picker(t) : r === undefined ? v_flex().px(8).py(6).child(this.waiting("pull requests", t)) : this.tab === "issues" ? this.issueList(r, t) : this.prList(r, t)));
+        : r === null || this.all ? this.picker(t) : r === undefined ? v_flex().px(8).py(6).child(this.waiting("pull requests", t)) : this.tab === "issues" ? this.issueList(r, t) : this.tab === "about" ? this.aboutView(r, t) : this.prList(r, t)));
   }
 }
 

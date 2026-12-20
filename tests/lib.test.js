@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, reviewers, conversation } from "../mods/origin/lib.js";
+import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, reviewers, conversation, absolute, unpictured } from "../mods/origin/lib.js";
 
 const run = (name, conclusion, startedAt = "2026-01-01T00:00:00Z", status = "COMPLETED") => ({ __typename: "CheckRun", name, conclusion, startedAt, status });
 
@@ -124,8 +124,8 @@ test("a remote's address names its repository on GitHub, or none", () => {
 test("one question counts for every project, and one without an answer doesn't cost the rest", () => {
   const repos = [{ owner: "me", name: "app" }, null, { owner: "me", name: "gone" }, { owner: "me", name: "empty" }];
   assert.deepEqual(countsQuery(repos).match(/r\d+:repository\(owner:"me",name:"\w+"\)/g), ['r0:repository(owner:"me",name:"app")', 'r2:repository(owner:"me",name:"gone")', 'r3:repository(owner:"me",name:"empty")']);
-  const data = { r0: { nameWithOwner: "me/renamed", pullRequests: { totalCount: 3 }, refs: { totalCount: 8 } }, r2: null, r3: { nameWithOwner: "me/empty", pullRequests: { totalCount: 0 }, refs: null } };
-  assert.deepEqual(countsFrom(repos, data), [{ name: "me/renamed", prs: 3, branches: 8 }, null, { name: "me/gone" }, { name: "me/empty", prs: 0, branches: 0 }]);
+  const data = { r0: { nameWithOwner: "me/renamed", visibility: "PUBLIC", isFork: true, parent: { nameWithOwner: "you/app" }, pullRequests: { totalCount: 3 }, refs: { totalCount: 8 } }, r2: null, r3: { nameWithOwner: "me/empty", visibility: "PRIVATE", isFork: false, parent: null, pullRequests: { totalCount: 0 }, refs: null } };
+  assert.deepEqual(countsFrom(repos, data), [{ name: "me/renamed", visibility: "PUBLIC", fork: "you/app", prs: 3, branches: 8 }, null, { name: "me/gone" }, { name: "me/empty", visibility: "PRIVATE", fork: false, prs: 0, branches: 0 }]);
 });
 
 test("a number is switched off and on again, and the others stay as they are", () => {
@@ -166,4 +166,17 @@ test("a conversation is in order, without reviews that only answered", () => {
   const said = conversation({ comments: [{ id: "x", createdAt: at(3) }], reviews, threads });
   assert.deepEqual(said.map((c) => [c.id, c.threads?.length]), [["b", 1], ["x", undefined], ["a", 0]]);
   assert.deepEqual(conversation({}), []);
+});
+
+test("a README's links lead to its repository", () => {
+  const url = "https://github.com/me/app", of = (text, path = "README.md") => absolute(text, url, path);
+  assert.equal(of("[![ci](https://ci/x.svg)](docs/ci.md) ![shot](./a.png) [up](#use) [mail](mailto:me@x)"), `[![ci](https://ci/x.svg)](${url}/blob/HEAD/docs/ci.md) ![shot](${url}/raw/HEAD/a.png) [up](${url}#use) [mail](mailto:me@x)`);
+  assert.equal(of('<img src="logo.svg"> <a href="/LICENSE">', ".github/README.md"), `<img src="${url}/raw/HEAD/.github/logo.svg"> <a href="${url}/blob/HEAD/LICENSE">`);
+  assert.equal(of("```\n[a](b)\n```\n[a]: b.md"), `\`\`\`\n[a](b)\n\`\`\`\n[a]: ${url}/blob/HEAD/b.md`);
+});
+
+test("a picture becomes a link, or its words in one", () => {
+  assert.equal(unpictured("![A shot](a.png) ![](b.png) [![ci](x_(1).svg)](ci.md) [![ci][x]][ci]"), "[A shot](a.png) [Picture](b.png) [ci](ci.md) [ci][ci]");
+  assert.equal(unpictured('<a href="x"><img src="y" alt="Docs"></a><img src="z">'), '<a href="x">Docs</a>');
+  assert.equal(unpictured("```\n![a](b)\n```"), "```\n![a](b)\n```");
 });

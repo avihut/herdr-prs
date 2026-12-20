@@ -42,11 +42,14 @@ export const states = {
   loadingForYou: (v) => { v.r = make(); v.tab = "foryou"; v.inboxAt = Infinity; },
   loadingFacts: (v) => { v.r = make({ prs: [], trees: worktrees(porcelain), facts: [], daft: undefined, closedListed: false, showClosed: true }); },
   loadingProjects: (v) => { v.r = v.natural = null; },
-  allProjects: (v) => { v.r = v.natural = make(); v.all = true; v.trail = { past: [v.here()], future: [v.here()] }; v.projects = [{ name: "app", path: "/code/app", worktrees: 4, remote: "git@github.com:me/app.git", origin: { name: "me/app", prs: 3, branches: 101 } }, { name: "gone", path: "/code/gone", worktrees: 1, remote: "git@github.com:me/gone.git", origin: { name: "me/gone" } }, { name: "local", path: "/code/local", worktrees: 12, remote: "", origin: null }];
-    v.away = ["github", "archived"].map((kind) => ({ name: kind, path: `me/${kind}`, kind, worktrees: 0, origin: { name: `me/${kind}`, prs: 0, branches: 1 } })); },
+  allProjects: (v) => { v.r = v.natural = make(); v.all = true; v.trail = { past: [v.here()], future: [v.here()] }; v.projects = [{ name: "app", path: "/code/app", worktrees: 4, remote: "git@github.com:me/app.git", origin: { name: "me/app", visibility: "PRIVATE", fork: false, prs: 3, branches: 101 } }, { name: "gone", path: "/code/gone", worktrees: 1, remote: "git@github.com:me/gone.git", origin: { name: "me/gone" } }, { name: "local", path: "/code/local", worktrees: 12, remote: "", origin: null }];
+    v.away = ["github", "archived"].map((kind) => ({ name: kind, path: `me/${kind}`, kind, worktrees: 0, origin: { name: `me/${kind}`, visibility: "PUBLIC", fork: "you/app", prs: 0, branches: 1 } })); },
   githubFailed: (v) => { v.r = v.natural = null; v.projects = [{ name: "app", path: "/code/app", worktrees: 4 }]; v.away = []; v.awayError = { title: "Not signed in to GitHub", body: "Run gh auth login." }; },
   onlyOnGitHub: (v) => { v.r = make({ folder: null, name: "me/app", trees: [], facts: [], daft: false }); },
   onlyOnGitHubLoading: (v) => { v.r = make({ folder: null, name: "me/app", repo: null, prs: [], issues: [], trees: [], facts: [], daft: false, listed: false }); },
+  about: (v) => { v.tab = "about"; v.r = make({ repo: { ...repo, description: "An app", visibility: "PUBLIC", isFork: true, parent: { name: "app", owner: { login: "you" } }, stargazerCount: 1, primaryLanguage: { name: "Rust" } }, readme: "# App\n\nIt works." }); },
+  noReadme: (v) => { v.tab = "about"; v.r = make({ repo: { ...repo, visibility: "PRIVATE", isArchived: true }, readme: "" }); },
+  loadingAbout: (v) => { v.tab = "about"; v.r = make({ repo: null }); },
   picker: (v) => { v.r = v.natural = null; v.projects = [{ name: "app", path: "/code/app", worktrees: 4 }, { name: "site", path: "/code/site", worktrees: 1 }]; },
   noProjects: (v) => { v.r = null; v.projects = v.away = []; },
   reading: (v) => { v.r = make(); v.trail.past = [v.here()]; v.open = { kind: "prs", number: 7, item: login }; },

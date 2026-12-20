@@ -9,8 +9,9 @@ A [Herdr](https://herdr.dev) pane for what's on GitHub beside what's in your ter
 - **View details** shows a pull request without leaving the pane: whether it can be merged and why not, who it's assigned to, its reviewers and their verdicts, the description, and the whole conversation with the comments on the code.
 - **Open in a worktree** checks a pull request out with `daft go pr:<number>`, which runs the repository's setup hooks if you've trusted them, then opens a space there. It works for pull requests from forks.
 - **Merge, change the base, mark as ready.** Each one asks first. After a merge it can also remove the worktree and delete the branch.
+- **About** is the repository's front page: its description, whether it's private or public, what it was forked from, and its README.
 - **Issues** of the repository, and **For you**: what waits for you across GitHub.
-- **All your projects** are one click on the owner's name away, each with its open pull requests, its branches on origin and its local worktrees. An icon says where each one is: cloned here, here without a remote, only on GitHub, or archived there. The button beside the filter picks which of these projects and numbers show. The clones here are the ones daft knows and those in the same folders. Back and forward retrace where you've been in the pane, with the arrows or the mouse's side buttons.
+- **All your projects** are one click on the owner's name away, each with its open pull requests, its branches on origin and its local worktrees. An icon says where each one is: cloned here, here without a remote, only on GitHub, or archived there. Smaller ones after its name say whether it's private or public, and a fork. The button beside the filter picks which of these projects and numbers show. The clones here are the ones daft knows and those in the same folders. Back and forward retrace where you've been in the pane, with the arrows or the mouse's side buttons.
 - **No waiting on a switch.** Panes in other tabs and spaces share what's loaded: you see the last data at once while the new data loads.
 - A space that isn't in a repository asks which project it's for, and remembers.
 

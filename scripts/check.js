@@ -43,7 +43,7 @@ export default class States extends Origin {
   render(cx) {
     return v_flex().children(${JSON.stringify(group)}.map((name) => {
       data.props = null; // what Herdr gives a pane
-      Object.assign(this, { menu: false, tab: "prs", all: false, natural: undefined, trail: { past: [], future: [] }, open: null, detail: null, detailError: null, confirm: null, more: false, busy: null, notes: {}, inbox: null, inboxError: null, projects: null, away: null, awayError: null, projectsOn: null, projectsAt: Infinity, pinned: false });
+      Object.assign(this, { menu: false, tab: "prs", all: false, natural: undefined, trail: { past: [], future: [] }, open: null, detail: null, detailError: null, confirm: null, more: false, busy: null, notes: {}, byTree: new Map(), inbox: null, inboxError: null, projects: null, away: null, awayError: null, projectsOn: null, projectsAt: Infinity, pinned: false });
       try { states[name](this); return div().id(name).h(700).child(super.render(cx)); }
       catch (e) { throw new Error(name + ": " + e.message); }
     }));
