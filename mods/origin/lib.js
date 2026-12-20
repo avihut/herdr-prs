@@ -138,12 +138,28 @@ export function githubRepo(url) {
   return owner ? { owner, name } : null;
 }
 
+// A repository that is here goes by its folder, one that is only on GitHub by "owner/name".
+export const isName = (place) => /^[\w.-]+\/[\w.-]+$/.test(place);
+
+// Of your repositories on GitHub, those that none of the clones here came from.
+export function notHere(mine, names) {
+  const here = new Set(names.filter(Boolean).map((name) => name.toLowerCase()));
+  return mine.filter((repo) => !here.has(repo.nameWithOwner.toLowerCase()));
+}
+
+// What CLONES printed: the projects daft knows with their remotes, and the clones beside them that it doesn't.
+export function withClones(known, printed) {
+  const rows = new Map(printed.split("\n").filter(Boolean).map((line) => line.split("\t")).map(([path, remote, trees]) => [path, { remote, trees: Number(trees) }]));
+  const others = [...rows].filter(([path]) => !known.some((p) => p.path === path)).map(([path, { remote, trees }]) => ({ name: path.split("/").pop(), path, remote, worktrees: trees }));
+  return [...known.map((p) => ({ ...p, remote: rows.get(p.path)?.remote })), ...others].sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1)); // Herdr's localeCompare puts capitals first
+}
+
 // One question for all of them, which costs GitHub no more than one for each.
 // shortcut: not split up, do that when someone has hundreds of projects.
-export const countsQuery = (repos) => `{${repos.map((r, i) => (r ? `r${i}:repository(owner:"${r.owner}",name:"${r.name}"){pullRequests(states:OPEN){totalCount} refs(refPrefix:"refs/heads/"){totalCount}}` : "")).filter(Boolean).join(" ")}}`;
+export const countsQuery = (repos) => `{${repos.map((r, i) => (r ? `r${i}:repository(owner:"${r.owner}",name:"${r.name}"){nameWithOwner pullRequests(states:OPEN){totalCount} refs(refPrefix:"refs/heads/"){totalCount}}` : "")).filter(Boolean).join(" ")}}`;
 
-// Per project: null without a GitHub remote, {} when GitHub has no answer for it.
+// Per project: null without a GitHub remote, only its name when GitHub has no answer. GitHub's name wins: a remote can have an old one.
 export const countsFrom = (repos, data) => repos.map((r, i) => {
   const found = data?.[`r${i}`];
-  return r && (found ? { prs: found.pullRequests.totalCount, branches: found.refs?.totalCount ?? 0 } : {});
+  return r && (found ? { name: found.nameWithOwner, prs: found.pullRequests.totalCount, branches: found.refs?.totalCount ?? 0 } : { name: `${r.owner}/${r.name}` });
 });

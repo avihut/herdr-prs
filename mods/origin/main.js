@@ -3,12 +3,12 @@
 // Every worktree of a repository shows the same list, and so does its bare root.
 // Reads with `gh`, `git` and `daft`; the only writes are the ones `confirmView` asks about.
 // Role "menu" (props { role: "menu", url }) is a row's right-click menu, role "counts" the one that picks
-// which numbers a project shows.
+// which projects show, and which numbers beside them.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "gpui-base";
 import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, home, openOverlay, closeOverlay } from "herdr";
-import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark } from "./lib.js";
+import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones } from "./lib.js";
 
 const MOD = "origin", WIDTH = 496;
 const LIMIT = 50; // rows asked of each list
@@ -36,7 +36,23 @@ const COUNTS = [
   ["branches", "branch", "Branches on origin", (n) => `${n} ${n === 1 ? "branch" : "branches"} on origin`],
   ["worktrees", "worktree", "Local worktrees", (n) => plural(n, "local worktree")],
 ];
-const hidden = () => shared("origin.hidden") ?? []; // the ones switched off
+// Where a project is: id, icon, name in the menu, and what the icon says when pointed at.
+const KINDS = [
+  ["cloned", "repo", "Cloned here", "Cloned here"],
+  ["local", "laptop", "No remote", "Only here, without a remote"],
+  ["github", "cloud", "Only on GitHub", "Only on GitHub, not cloned here"],
+  ["archived", "archive", "Archived", "Archived on GitHub, not cloned here"],
+];
+const kindOf = (p) => p.kind ?? (p.remote === "" ? "local" : "cloned");
+const hidden = () => shared("origin.hidden") ?? []; // the ids switched off, of COUNTS and KINDS
+
+// Each folder given, then each clone beside one, with its remote and number of worktrees. daft lists only the
+// repositories it has been used in, and not the remote of every one. A link to a clone isn't another one. git gives a remote as it would use it.
+const CLONES = `say() { printf '%s\\t%s\\t%s\\n' "$1" "$(git -C "$1" remote get-url origin 2>/dev/null)" "$(git -C "$1" worktree list 2>/dev/null | grep -vc '(bare)$')"; }
+for p; do say "$p"; done
+for p; do dirname "$p"; done | sort -u | while IFS= read -r up; do for d in "$up"/*/; do if [ -d "$d.git" ] && [ ! -L "\${d%/}" ]; then say "\${d%/}"; fi; done; done`;
+const MINE = `query($endCursor:String){viewer{repositories(first:100,after:$endCursor,ownerAffiliations:OWNER,orderBy:{field:NAME,direction:ASC}){pageInfo{hasNextPage endCursor}
+nodes{name nameWithOwner isArchived pullRequests(states:OPEN){totalCount} refs(refPrefix:"refs/heads/"){totalCount}}}}}`;
 
 // A space's avatar color by its stored name, as the sidebars that draw avatars have it.
 const AVATAR = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -61,7 +77,7 @@ function explain(e) {
 // space, or opened again, shows what the last one had at once and refreshes it. Each key is `this.<key>` in a copy.
 const KEPT = {
   repos: new Map(), found: new Map(), details: new Map(), // by place, by terminal folder, by "owner/name#number"
-  projects: null, projectsOn: null, projectsAt: 0, machines: new Map(), // one machine's, and the other machines' put aside
+  projects: null, away: null, awayError: null, projectsOn: null, projectsAt: 0, machines: new Map(), // those here and only on GitHub, for one machine, and the other machines' put aside
   inbox: null, inboxError: null, inboxAt: 0, inboxLoading: null, unread: new Set(),
 };
 
@@ -112,9 +128,9 @@ export default class Origin extends View {
     if (!this.inboxLoading && now - this.inboxAt > (this.tab === "foryou" ? SLOW : HOOKS)) this.loadInbox(cx);
   }
 
-  repo(on, folder) {
-    const key = JSON.stringify([on, folder]);
-    if (!this.repos.has(key)) this.repos.set(key, { folder, on, repo: null, prs: [], closed: [], issues: [], trees: [], facts: [], expanded: new Set(), all: new Set(), next: 0, slowAt: 0, treesNext: 0 });
+  repo(on, place) {
+    const key = JSON.stringify([on, place]), away = isName(place);
+    if (!this.repos.has(key)) this.repos.set(key, { folder: away ? null : place, name: away ? place : null, daft: away ? false : undefined, on, repo: null, prs: [], closed: [], issues: [], trees: [], facts: [], expanded: new Set(), all: new Set(), next: 0, slowAt: 0, treesNext: 0 });
     return this.repos.get(key);
   }
 
@@ -167,7 +183,7 @@ export default class Origin extends View {
     if (result.code !== 0) throw new Error((result.stderr || result.stdout).replace(/\x1b\[[\d;]*m/g, "").trim() || `${program} failed`);
     return result.stdout;
   }
-  async gh(r, args) { return JSON.parse(await this.call(r.on, "gh", args, { cwd: r.folder })); }
+  async gh(r, args) { return JSON.parse(await this.call(r.on, "gh", args, { cwd: r.folder ?? undefined })); }
 
   load(r, cx, force) {
     if (r.loading) return;
@@ -175,7 +191,7 @@ export default class Origin extends View {
     const slow = force || !r.repo || Date.now() - r.slowAt > SLOW;
     cx.spawn(async (cx) => {
       try {
-        if (slow) { r.repo = await this.gh(r, ["repo", "view", "--json", REPO]); r.slowAt = Date.now(); }
+        if (slow) { r.repo = await this.gh(r, ["repo", "view", ...(r.name ? [r.name] : []), "--json", REPO]); r.slowAt = Date.now(); }
         const list = (kind, state, fields) => this.gh(r, [kind, "list", "-R", r.repo.nameWithOwner, "--state", state, "--limit", String(LIMIT), "--json", fields]);
         await Promise.all([
           list("pr", "open", OPEN).then((prs) => { r.prs = prs.map((pr) => ({ ...pr, checks: checks(pr.statusCheckRollup) })); r.listed = true; cx.notify(); }),
@@ -195,6 +211,7 @@ export default class Origin extends View {
 
   // git names the worktrees at once; daft's facts about them take seconds in a large repository.
   readTrees(r, cx) {
+    if (!r.folder) return;
     r.reading = this;
     cx.spawn(async (cx) => {
       const from = Date.now();
@@ -210,32 +227,48 @@ export default class Origin extends View {
 
   loadProjects(on, cx) {
     if (this.projectsOn !== on) {
-      this.machines.set(this.projectsOn, this.projects);
-      this.projects = this.machines.get(on) ?? null;
+      const { projects, away, awayError } = this;
+      this.machines.set(this.projectsOn, { projects, away, awayError });
+      Object.assign(this, { projects: null, away: null, awayError: null, ...this.machines.get(on) });
     }
     this.projectsOn = on; this.projectsAt = Date.now(); this.listing = true;
     cx.spawn(async (cx) => {
-      let found = null;
-      try { found = JSON.parse(await this.call(on, "daft", ["repo", "list", "--format", "json"])).filter((p) => !p.removed_at && p.worktrees); } catch {} // no worktrees: it's gone from the disk
+      const asked = this.mine(on).then((list) => ({ list }), (e) => ({ error: explain(e) }));
+      const known = await this.call(on, "daft", ["repo", "list", "--format", "json"]).then((out) => JSON.parse(out).filter((p) => !p.removed_at && p.worktrees), () => []); // no worktrees: it's gone from the disk
       if (this.projectsOn !== on) return;
       const before = new Map(this.projects?.map((p) => [p.path, p.origin]));
-      const projects = this.projects = (found ?? this.projects ?? []).map((p) => ({ ...p, origin: before.get(p.path) })); // undefined: on its way
+      if (!this.projects && known.length) { this.projects = known; cx.notify(); }
+      const projects = (await this.clones(on, known).catch(() => known)).map((p) => ({ ...p, origin: before.get(p.path) })); // undefined: on its way
+      if (this.projectsOn !== on) return;
+      this.projects = projects;
       cx.notify();
-      const origins = await this.origins(on, projects).catch(() => []);
-      projects.forEach((p, i) => { p.origin = origins[i] === undefined ? p.origin ?? {} : origins[i]; });
-      this.listing = false;
+      const repos = projects.map((p) => githubRepo(p.remote ?? "")), counts = await this.counted(on, repos).catch(() => countsFrom(repos)), { list, error } = await asked;
+      if (this.projectsOn !== on) return;
+      projects.forEach((p, i) => { p.origin = counts[i] && counts[i].prs === undefined ? p.origin ?? counts[i] : counts[i]; });
+      if (list) this.away = notHere(list, projects.map((p) => p.origin?.name));
+      else this.away ??= [];
+      this.awayError = error ?? null; this.listing = false;
       cx.notify();
     });
   }
 
-  // daft doesn't know every project's remote, so git says where each one's origin is.
-  async origins(on, projects) {
-    const urls = await this.call(on, "sh", ["-c", 'for p; do git -C "$p" remote get-url origin 2>/dev/null || echo; done', "sh", ...projects.map((p) => p.path)]);
-    const repos = urls.split("\n").slice(0, projects.length).map(githubRepo);
-    if (!repos.some(Boolean)) return repos;
+  async clones(on, known) {
+    const seen = [...this.repos.values()].filter((r) => r.on === on && r.folder).map((r) => r.folder); // without daft, they say where to look
+    return withClones(known, await this.call(on, "sh", ["-c", CLONES, "sh", ...new Set([...known.map((p) => p.path), ...seen])]));
+  }
+  async counted(on, repos) {
+    if (!repos.some(Boolean)) return countsFrom(repos);
     // Not call(): gh fails when one repository is gone, and still prints the others.
     const { stdout } = await exec("gh", ["api", "graphql", "-f", `query=${countsQuery(repos)}`], { on, timeout: TIMEOUT });
     return countsFrom(repos, JSON.parse(stdout).data);
+  }
+  // Every repository that is yours on GitHub.
+  async mine(on) {
+    const out = await this.call(on, "gh", ["api", "graphql", "--paginate", "-f", `query=${MINE}`, "-q", ".data.viewer.repositories.nodes[]"]);
+    return out.split("\n").filter(Boolean).map((line) => JSON.parse(line)).map((r) => ({
+      name: r.name, nameWithOwner: r.nameWithOwner, path: r.nameWithOwner, kind: r.isArchived ? "archived" : "github", worktrees: 0,
+      origin: { name: r.nameWithOwner, prs: r.pullRequests.totalCount, branches: r.refs?.totalCount ?? 0 },
+    })).sort((a, b) => (a.kind === "archived") - (b.kind === "archived")); // the archived last
   }
 
   loadInbox(cx) {
@@ -276,9 +309,10 @@ export default class Origin extends View {
     this.reread(cx);
   }
 
+  listed() { const off = hidden(); return [...(this.projects ?? []), ...(this.away ?? [])].filter((p) => !off.includes(kindOf(p))); }
   matching() {
     const text = this.query.value().trim().toLowerCase();
-    return (this.projects ?? []).filter((p) => p.name.toLowerCase().includes(text));
+    return this.listed().filter((p) => p.name.toLowerCase().includes(text));
   }
 
   // A space whose terminals aren't in a repository remembers the project. Elsewhere it's a look at another one.
@@ -650,22 +684,33 @@ export default class Origin extends View {
   columns() {
     return COUNTS.filter(([id]) => !hidden().includes(id)).map(([id, glyph, , says]) => {
       const of = (p) => (id === "worktrees" ? p.worktrees : p.origin?.[id]);
-      return { id, glyph, says, of, room: 7.5 * (this.projects ?? []).reduce((most, p) => Math.max(most, String(of(p) ?? (p.origin === undefined ? "00" : "")).length), 1) };
+      return { id, glyph, says, of, room: 7.5 * [...(this.projects ?? []), ...(this.away ?? [])].reduce((most, p) => Math.max(most, String(of(p) ?? (p.origin === undefined ? "00" : "")).length), 1) };
     });
   }
   counts(p, columns, t) {
     return columns.map(({ id, glyph, says, of, room }) => {
       const n = of(p), color = n ? t.muted : `${t.muted}80`;
-      const words = n !== undefined ? says(n) : p.origin === undefined ? "Loading" : p.origin ? "GitHub gave no answer" : "Not on GitHub";
+      const words = n !== undefined ? says(n) : p.origin === undefined ? "Loading" : p.origin ? "GitHub has no answer" : "Not on GitHub";
       return h_flex().id(`${id}-${p.path}`).w(18 + room).flex_none().gap(5).items_center().tooltip(words).accessibility_label(words).child(icon(glyph, 12, color))
         .child(n === undefined && p.origin === undefined ? this.bar(room, t, 8) : div().text_size(12).text_color(id === "prs" && n ? t.foreground : color).child(String(n ?? "–")));
     });
   }
 
+  projectRow(p, i, columns, t) {
+    const [, glyph, , says] = KINDS.find(([id]) => id === kindOf(p));
+    return h_flex().id(`project-${p.path}`).h(36).px(10).gap(10).flex_none().items_center().rounded(7).cursor_pointer().when(i === this.at, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.choose(p, cx))
+      .child(div().id(`kind-${p.path}`).flex_none().tooltip(says).accessibility_label(says).child(icon(glyph, 14, t.muted)))
+      .child(div().flex_1().min_w(0).truncate().font_medium().text_color(p.kind ? t.muted : t.foreground).child(p.name)).child(h_flex().flex_none().gap(14).children(this.counts(p, columns, t)));
+  }
+  ghostRow(width, columns, t) {
+    return h_flex().h(36).px(10).gap(10).items_center().child(this.bar(14, t, 14).flex_none()).child(this.bar(width, t)).child(div().flex_1()).children(columns.map(() => this.bar(26, t, 8).flex_none()));
+  }
+
   // A space whose terminals aren't in a repository: pick the one it is for.
   picker(t) {
     const all = this.matching(), columns = this.columns(), cwd = this.last?.cwd?.replace(home(), "~");
-    if (this.projects && !this.projects.length) return this.message({ title: "Not in a repository", body: "Focus a terminal inside a repository to see its pull requests." }, t).p(16);
+    const here = all.filter((p) => !p.kind), off = hidden(), away = ["github", "archived"].some((id) => !off.includes(id));
+    if (this.away && !this.awayError && !this.away.length && !this.projects?.length) return this.message({ title: "Not in a repository", body: "Focus a terminal inside a repository to see its pull requests." }, t).p(16);
     return v_flex().id("origin-picker").flex_1().min_h(0).on_key_down((e, cx) => {
       if (!all.length || (e.key !== "down" && e.key !== "up")) return;
       this.at = (this.at + (e.key === "down" ? 1 : all.length - 1)) % all.length; cx.stop_propagation(); cx.notify();
@@ -675,12 +720,14 @@ export default class Origin extends View {
         .child(div().text_color(t.muted).child(`${cwd ? `Its terminals are in ${cwd}, which isn't a repository. ` : ""}Pick one and this space will remember it.`))))
       .child(h_flex().flex_none().pl(14).pr(8).mb(8).gap(4).items_center().child(h_flex().id("origin-find").flex_1().min_w(0).h(34).px(11).gap(9).items_center().rounded(8).border_1().border_color(t.border).cursor_text().on_mouse_down("left", () => this.query.focus())
         .child(icon("search", 14, t.muted)).child(div().flex_1().min_w(0).child(Input.new(this.query).h_full().text_color(t.foreground))))
-        .child(this.iconButton("counts", "sliders", "Choose the counts", t, () => openOverlay({ mod: MOD, kind: "popup", at: "pointer", width: 210, height: 10 + 31 * COUNTS.length, props: { role: "counts" } }))))
+        .child(this.iconButton("counts", "sliders", "Choose what to show", t, () => openOverlay({ mod: MOD, kind: "popup", at: "pointer", width: 210, height: 19 + 31 * (COUNTS.length + KINDS.length), props: { role: "counts" } }))))
       .child(v_flex().id("origin-projects").flex_1().min_h(0).overflow_y_scrollbar().px(8).gap(1)
-        .children(all.map((p, i) => h_flex().id(`project-${p.path}`).h(36).px(10).gap(10).flex_none().items_center().rounded(7).cursor_pointer().when(i === this.at, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => this.choose(p, cx)).child(icon("repo", 14, t.muted)).child(div().flex_1().min_w(0).truncate().font_medium().child(p.name)).child(h_flex().flex_none().gap(14).children(this.counts(p, columns, t)))))
-        .when(!this.projects, (e) => e.child(v_flex().id("waiting").accessibility_label("Loading projects").children([120, 90, 160, 70, 130, 100, 150, 80].map((width) => h_flex().h(36).px(10).gap(10).items_center().child(this.bar(14, t, 14).flex_none()).child(this.bar(width, t)).child(div().flex_1()).children(columns.map(() => this.bar(26, t, 8).flex_none()))))))
-        .when(Boolean(this.projects) && !all.length, (e) => e.child(div().p(8).text_color(t.muted).child("No project by that name"))));
+        .when(here.length > 0, (e) => e.child(this.heading(`On ${this.projectsOn ?? "this computer"}`, here.length, t)).children(here.map((p, i) => this.projectRow(p, i, columns, t))))
+        .when(!this.projects, (e) => e.child(v_flex().id("waiting").accessibility_label("Loading projects").children([120, 90, 160, 70, 130, 100, 150, 80].map((width) => this.ghostRow(width, columns, t)))))
+        .when(all.length > here.length, (e) => e.child(this.heading("Only on GitHub", all.length - here.length, t)).children(all.slice(here.length).map((p, i) => this.projectRow(p, here.length + i, columns, t))))
+        .when(Boolean(this.projects) && !this.away && away, (e) => e.child(this.heading("Only on GitHub", "", t)).child(v_flex().id("waiting-github").accessibility_label("Loading from GitHub").children([110, 140, 90].map((width) => this.ghostRow(width, columns, t)))))
+        .when(Boolean(this.awayError) && away, (e) => e.child(this.heading("Only on GitHub", "", t)).child(this.message(this.awayError, t)))
+        .when(Boolean(this.away) && !all.length && !this.awayError, (e) => e.child(div().p(8).text_color(t.muted).child(this.query.value().trim() ? "No project by that name" : "Every kind of project is switched off"))));
   }
 
   menuFor(item, cx) {
@@ -691,7 +738,7 @@ export default class Origin extends View {
   // An item acts before the popup closes, since a popup's tasks end when it does.
   menuView() {
     const t = theme(), { role, url, overlay } = props(), off = hidden(), picking = role === "counts";
-    const items = picking ? COUNTS.map(([id, glyph, label]) => [label, glyph, () => setShared("origin.hidden", toggled(off, id)), !off.includes(id)]) : [["Open on GitHub", "external", (cx) => cx.open_url(url)], ["Copy link", "link", (cx) => cx.write_to_clipboard(url)]];
+    const items = picking ? [...COUNTS, ...KINDS].map(([id, glyph, label]) => [label, glyph, () => setShared("origin.hidden", toggled(off, id)), !off.includes(id)]) : [["Open on GitHub", "external", (cx) => cx.open_url(url)], ["Copy link", "link", (cx) => cx.write_to_clipboard(url)]];
     const choose = (i, cx) => { if (url || picking) items[i][2](cx); if (!picking) closeOverlay(overlay); }; // several can be switched in one go
     return v_flex().id("origin-menu").track_focus(this.handle).w_full().p(5).bg(t.popover).text_size(12.8)
       .on_key_down((e, cx) => {
@@ -701,13 +748,13 @@ export default class Origin extends View {
         else return;
         cx.stop_propagation(); cx.notify();
       })
-      .children(items.map(([label, name, , on], i) => h_flex().id(`menu-${i}`).h(31).px(8).gap(9).items_center().rounded(7).cursor_pointer().text_color(t.foreground)
+      .children(items.flatMap(([label, name, , on], i) => [...(picking && i === COUNTS.length ? [div().mx(8).my(4).h(1).bg(t.border)] : []), h_flex().id(`menu-${i}`).h(31).px(8).gap(9).items_center().rounded(7).cursor_pointer().text_color(t.foreground)
         .when(i === this.at, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => choose(i, cx)).accessibility_label(picking ? `${label}, ${on ? "shown" : "hidden"}` : label)
-        .child(icon(name, 14, t.muted)).child(div().flex_1().child(label)).when(Boolean(on), (e) => e.child(icon("check", 14, t.foreground)))));
+        .child(icon(name, 14, t.muted)).child(div().flex_1().child(label)).when(Boolean(on), (e) => e.child(icon("check", 14, t.foreground)))]));
   }
 
   header(t) {
-    const r = this.r, open = this.open, list = !open && (this.all || r === null), [owner, name] = (r?.repo?.nameWithOwner ?? `/${r?.folder.split("/").pop() ?? ""}`).split("/");
+    const r = this.r, open = this.open, list = !open && (this.all || r === null), [owner, name] = (r?.repo?.nameWithOwner ?? r?.name ?? `/${r?.folder.split("/").pop() ?? ""}`).split("/");
     const url = open ? (this.detail ?? open.item).url : !list && r?.repo ? `${r.repo.url}/${this.tab === "issues" ? "issues" : "pulls"}` : null;
     const title = open ? [div().flex_1().min_w(0).truncate().font_semibold().child(`${open.repo ?? ""}#${open.number}`)]
       : list ? [div().flex_1().font_semibold().child(this.tab === "foryou" ? NAMES.foryou : "Projects")]
@@ -736,7 +783,7 @@ export default class Origin extends View {
   tabs(t) {
     const r = this.r, list = this.all || r === null, issues = r?.repo?.issues?.totalCount, sum = this.inbox && GROUPS.reduce((n, [id]) => n + this.inbox[id].length, 0);
     const names = list ? { prs: "Projects", foryou: NAMES.foryou } : NAMES, broken = Boolean(r?.error); // no count is coming then
-    const counts = { prs: list ? this.projects?.length : r?.listed ? r.prs.length : broken ? undefined : null, issues: issues ?? (broken ? undefined : null), foryou: sum ?? (this.inboxError ? undefined : null) };
+    const counts = { prs: list ? (this.projects && this.away ? this.listed().length : undefined) : r?.listed ? r.prs.length : broken ? undefined : null, issues: issues ?? (broken ? undefined : null), foryou: sum ?? (this.inboxError ? undefined : null) };
     if (list) counts.prs ??= null;
     return h_flex().h(38).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border).children(Object.entries(names).map(([id, label]) => {
       const on = id === "foryou" ? this.tab === id : list ? this.tab !== "foryou" : this.tab === id;

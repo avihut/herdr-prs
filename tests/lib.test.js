@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark } from "../mods/origin/lib.js";
+import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones } from "../mods/origin/lib.js";
 
 const run = (name, conclusion, startedAt = "2026-01-01T00:00:00Z", status = "COMPLETED") => ({ __typename: "CheckRun", name, conclusion, startedAt, status });
 
@@ -124,8 +124,8 @@ test("a remote's address names its repository on GitHub, or none", () => {
 test("one question counts for every project, and one without an answer doesn't cost the rest", () => {
   const repos = [{ owner: "me", name: "app" }, null, { owner: "me", name: "gone" }, { owner: "me", name: "empty" }];
   assert.deepEqual(countsQuery(repos).match(/r\d+:repository\(owner:"me",name:"\w+"\)/g), ['r0:repository(owner:"me",name:"app")', 'r2:repository(owner:"me",name:"gone")', 'r3:repository(owner:"me",name:"empty")']);
-  const data = { r0: { pullRequests: { totalCount: 3 }, refs: { totalCount: 8 } }, r2: null, r3: { pullRequests: { totalCount: 0 }, refs: null } };
-  assert.deepEqual(countsFrom(repos, data), [{ prs: 3, branches: 8 }, null, {}, { prs: 0, branches: 0 }]);
+  const data = { r0: { nameWithOwner: "me/renamed", pullRequests: { totalCount: 3 }, refs: { totalCount: 8 } }, r2: null, r3: { nameWithOwner: "me/empty", pullRequests: { totalCount: 0 }, refs: null } };
+  assert.deepEqual(countsFrom(repos, data), [{ name: "me/renamed", prs: 3, branches: 8 }, null, { name: "me/gone" }, { name: "me/empty", prs: 0, branches: 0 }]);
 });
 
 test("a number is switched off and on again, and the others stay as they are", () => {
@@ -143,3 +143,13 @@ test("a label is colored as on GitHub", () => {
 });
 
 test("a theme is dark by its background", () => { assert.deepEqual(["#000000", "#1e1e2eff", "#fafafa"].map(isDark), [true, true, false]); });
+
+test("a project is here, only here, or only on GitHub", () => {
+  const known = [{ name: "app", path: "/code/app", worktrees: 2 }, { name: "new", path: "/code/new", worktrees: 1 }];
+  const all = withClones(known, "/code/app\tgit@github.com:me/app.git\t2\n/code/new\t\t1\n/code/app\tgit@github.com:me/app.git\t2\n/code/Plain\thttps://github.com/me/plain\t1\n");
+  assert.deepEqual(all, [{ ...known[0], remote: "git@github.com:me/app.git" }, { ...known[1], remote: "" }, { name: "Plain", path: "/code/Plain", remote: "https://github.com/me/plain", worktrees: 1 }]); // by name, whatever the case
+  assert.deepEqual(withClones(known, "").map((p) => p.remote), [undefined, undefined]); // nothing printed isn't "no remote"
+  const mine = ["me/App", "me/plain", "me/old"].map((nameWithOwner) => ({ nameWithOwner }));
+  assert.deepEqual(notHere(mine, ["me/app", undefined, "me/plain"]), [{ nameWithOwner: "me/old" }]);
+  assert.deepEqual(["me/site.github.io", "/code/app", "C:\\code\\app", "/app"].map(isName), [true, false, false, false]);
+});
