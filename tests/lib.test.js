@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones } from "../mods/origin/lib.js";
+import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, reviewers, conversation } from "../mods/origin/lib.js";
 
 const run = (name, conclusion, startedAt = "2026-01-01T00:00:00Z", status = "COMPLETED") => ({ __typename: "CheckRun", name, conclusion, startedAt, status });
 
@@ -152,4 +152,18 @@ test("a project is here, only here, or only on GitHub", () => {
   const mine = ["me/App", "me/plain", "me/old"].map((nameWithOwner) => ({ nameWithOwner }));
   assert.deepEqual(notHere(mine, ["me/app", undefined, "me/plain"]), [{ nameWithOwner: "me/old" }]);
   assert.deepEqual(["me/site.github.io", "/code/app", "C:\\code\\app", "/app"].map(isName), [true, false, false, false]);
+});
+
+test("a reviewer's verdict stands until the next one, or until they're asked again", () => {
+  const by = (login, state) => ({ author: { login }, state });
+  const reviews = [by("ana", "APPROVED"), by("ana", "COMMENTED"), by("bo", "COMMENTED"), by("bo", "CHANGES_REQUESTED"), by("cy", "APPROVED"), by("robot", "COMMENTED"), by("me", "PENDING")];
+  assert.deepEqual(reviewers({ author: { login: "app/robot" }, reviews, reviewRequests: [{ login: "cy" }, { name: "Core", slug: "me/core" }] }).map((v) => `${v.name} ${v.state}`), ["ana APPROVED", "bo CHANGES_REQUESTED", "cy REQUESTED", "Core REQUESTED"]);
+});
+
+test("a conversation is in order, without reviews that only answered", () => {
+  const threads = [{ id: "t", comments: [{ review: "b" }, { review: "c" }] }], at = (day) => `2026-01-0${day}T00:00:00Z`;
+  const reviews = [{ id: "a", state: "APPROVED", body: "", submittedAt: at(4) }, { id: "b", state: "COMMENTED", body: "", submittedAt: at(1) }, { id: "c", state: "COMMENTED", body: "", submittedAt: at(2) }, { id: "d", state: "PENDING", body: "Not sent", submittedAt: null }];
+  const said = conversation({ comments: [{ id: "x", createdAt: at(3) }], reviews, threads });
+  assert.deepEqual(said.map((c) => [c.id, c.threads?.length]), [["b", 1], ["x", undefined], ["a", 0]]);
+  assert.deepEqual(conversation({}), []);
 });

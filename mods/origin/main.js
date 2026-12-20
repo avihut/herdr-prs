@@ -8,7 +8,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "gpui-base";
 import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, home, openOverlay, closeOverlay } from "herdr";
-import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones } from "./lib.js";
+import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, login, reviewers, conversation } from "./lib.js";
 
 const MOD = "origin", WIDTH = 496;
 const LIMIT = 50; // rows asked of each list
@@ -19,9 +19,17 @@ const TURN = 1300; // ms for a spinner's turn. Herdr draws 30 steps a second, so
 const SLIDE = 200; // ms for a pull request's card to open or close
 const REPO = "nameWithOwner,url,defaultBranchRef,viewerPermission,deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed,issues";
 const OPEN = "number,title,author,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,url,updatedAt,additions,deletions,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,labels";
-const READ = { prs: `${OPEN},body,createdAt,changedFiles,comments,reviews`, issues: "number,title,body,author,state,createdAt,updatedAt,labels,comments,url" };
+const READ = { prs: `${OPEN},body,createdAt,changedFiles,comments,reviews,reviewRequests,assignees`, issues: "number,title,body,author,state,createdAt,updatedAt,labels,comments,url" };
+// Comments on the code, which gh pr view doesn't have. shortcut: the first 100 threads and 50 comments in each, page when that's too few
+const THREADS = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{id isResolved isOutdated path line originalLine comments(first:50){nodes{author{login} body createdAt pullRequestReview{id}}}}}}}}";
+const THREAD = "[.data.repository.pullRequest.reviewThreads.nodes[]|{id,resolved:.isResolved,outdated:.isOutdated,path,line:(.line//.originalLine),comments:[.comments.nodes[]|{author,body,createdAt,review:.pullRequestReview.id}]}]";
 const NAMES = { prs: "Pull requests", issues: "Issues", foryou: "For you" };
 const REVIEW = { APPROVED: ["Approved", "ansi2"], CHANGES_REQUESTED: ["Changes requested", "ansi1"], REVIEW_REQUIRED: ["Review required", "muted"] };
+// A reviewer's verdict: icon, color, words.
+const VERDICT = {
+  APPROVED: ["circle-check", (t) => t.ansi2, "approved"], CHANGES_REQUESTED: ["circle-x", (t) => red(t), "asked for changes"], COMMENTED: ["comment", (t) => t.muted, "commented"],
+  DISMISSED: ["circle-minus", (t) => t.muted, "reviewed, since dismissed"], REQUESTED: ["clock", (t) => t.muted, "hasn't reviewed yet"],
+};
 
 // "For you": open issues and pull requests in any repository that wait on the signed-in person.
 const GROUPS = [["review", "Review requested", "is:pr review-requested:@me"], ["mentions", "Mentioned", "mentions:@me"], ["assigned", "Assigned to you", "assignee:@me"], ["mine", "Your pull requests", "is:pr author:@me"]];
@@ -61,7 +69,6 @@ const icon = (name, size, color) => svg(`mods/${MOD}/${name}.svg`).size(size).fl
 const mono = () => settings().font_family ?? "JetBrains Mono";
 // By the background: settings().dark is the computer's appearance, and a light theme can be on in a dark one.
 const red = (t) => (isDark(t.background) ? t.ansi9 : t.ansi1); // plain red is hard to read on black
-const login = (author) => (author?.login ?? "ghost").replace(/^app\//, "");
 
 // What went wrong, for a person.
 function explain(e) {
@@ -93,6 +100,7 @@ export default class Origin extends View {
     this.trail = { past: [], future: [] };
     this.open = this.detail = this.detailError = this.confirm = this.busy = null;
     this.notes = {}; this.at = 0;
+    this.turned = new Set(); // threads opened or closed by hand
     this.tall = new Map(); this.folding = new Map(); // by a pull request's url: its card's height, and "open" or "shut" while that starts or runs
     this.query = InputState.new({ placeholder: "Find a project" });
     this.query.on("change", (_e, cx) => { this.at = 0; cx.notify(); });
@@ -297,9 +305,10 @@ export default class Origin extends View {
   }
 
   async read(r, open) {
-    const repo = open.repo ?? r.repo.nameWithOwner, args = [open.kind === "prs" ? "pr" : "issue", "view", String(open.number), "-R", repo, "--json", READ[open.kind]];
+    const repo = open.repo ?? r.repo.nameWithOwner, on = open.repo ? null : r.on, pr = open.kind === "prs", [owner, name] = repo.split("/"), args = [open.kind === "prs" ? "pr" : "issue", "view", String(open.number), "-R", repo, "--json", READ[open.kind]];
     try {
-      const raw = JSON.parse(await this.call(open.repo ? null : r.on, "gh", args)), detail = { ...raw, checks: checks(raw.statusCheckRollup) }, key = `${repo}#${open.number}`;
+      const [raw, threads] = (await Promise.all([this.call(on, "gh", args), pr ? this.call(on, "gh", ["api", "graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${open.number}`, "-f", `query=${THREADS}`, "-q", THREAD]) : "[]"])).map((out) => JSON.parse(out));
+      const detail = { ...raw, threads, checks: checks(raw.statusCheckRollup) }, key = `${repo}#${open.number}`;
       this.details.delete(key); this.details.set(key, detail);
       if (this.details.size > LIMIT) this.details.delete(this.details.keys().next().value);
       if (this.open === open) { this.detail = detail; this.detailError = null; }
@@ -614,32 +623,57 @@ export default class Origin extends View {
 
   detailView(t) {
     const { kind, number, item, repo } = this.open, d = { ...item, ...this.detail }, pr = kind === "prs", r = this.r, local = pr && !repo && Boolean(r?.repo) && Boolean(this.detail);
-    const [word, color, name] = this.stateOf(kind, d, t), tree = local ? treeFor(d, r.trees) : null, files = uncommitted(tree), review = pr ? REVIEW[d.reviewDecision] : null;
-    const thread = [...(d.comments ?? []), ...(d.reviews ?? []).filter((v) => v.body?.trim()).map((v) => ({ ...v, createdAt: v.submittedAt, review: REVIEW[v.state]?.[0] }))].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-    const text = (id, body) => TextView.markdown(id, body.length > BODY ? `${body.slice(0, BODY)}\n\n…` : body).selectable(true);
+    const [word, color, name] = this.stateOf(kind, d, t), tree = local ? treeFor(d, r.trees) : null, files = uncommitted(tree), said = conversation(d);
     const line = (glyph, first) => h_flex().min_h(38).pl(11).pr(8).gap(9).items_center().when(!first, (e) => e.border_t(1).border_color(t.border)).child(glyph);
-    const state = pr && d.checks ? overall(d.checks) : "none";
+    const state = pr && d.checks ? overall(d.checks) : "none", why = blocker(d), clash = why === "Conflicts", asked = reviewers(d), assigned = (d.assignees ?? []).map(login);
     return v_flex().flex_1().min_h(0)
       .child(v_flex().id(`origin-detail-${d.url}`).flex_1().min_h(0).overflow_y_scrollbar().p(16).gap(12)
         .child(div().text_size(17).font_semibold().child(d.title))
         .child(h_flex().flex_wrap().gap(10).items_center().text_size(12).text_color(t.muted)
           .child(h_flex().flex_none().gap(5).items_center().font_medium().text_color(color).child(icon(name, 13, color)).child(word))
-          .child(`${login(d.author)}, ${ago(d.createdAt ?? d.updatedAt)}`).when(d.changedFiles !== undefined, (e) => e.child(plural(d.changedFiles, "file"))).children(this.changes(d, t))
-          .when(Boolean(review), (e) => e.child(div().text_color(t[review[1]]).child(review[0]))).children((d.labels ?? []).map((l) => this.label(l))))
+          .child(`${login(d.author)}, ${ago(d.createdAt ?? d.updatedAt)}`).when(d.changedFiles !== undefined, (e) => e.child(plural(d.changedFiles, "file"))).children(this.changes(d, t)).children((d.labels ?? []).map((l) => this.label(l))))
         .when(pr && Boolean(this.detail), (e) => e.child(v_flex().flex_none().rounded(9).border_1().border_color(t.border).text_size(12.5)
           .child(line(icon("branch", 14, t.muted), true).child(div().flex_1().min_w(0).truncate().font_family(mono()).text_size(12).child(d.headRefName)).child(div().flex_none().text_color(t.muted).child("into")).child(div().flex_none().max_w(160).truncate().font_family(mono()).text_size(12).child(d.baseRefName)))
+          .when(d.state === "OPEN", (e) => e.child(line(this.stateIcon(why === "Checking" ? "pending" : clash ? "fail" : why ? "skip" : "pass", t, 14))
+            .child(div().flex_1().min_w(0).child(why === "Checking" ? "Checking if it can be merged" : clash ? "Can't be merged" : why ? "Can't be merged yet" : "Can be merged"))
+            .when(why !== "Checking", (e) => e.child(div().flex_none().max_w(220).truncate().text_color(t.muted).child(clash ? `Conflicts with ${d.baseRefName}` : why ?? `No conflicts with ${d.baseRefName}`)))))
           .when(local && d.state === "OPEN" && (Boolean(tree) || Boolean(r.daft)), (e) => e.child(line(icon("worktree", 14, t.muted))
             .child(div().flex_1().min_w(0).child(!tree ? "Not in a worktree" : files === null ? "In a worktree" : files ? `In a worktree, ${plural(files, "file")} uncommitted` : "In a worktree, nothing uncommitted")).children(this.worktreeButtons(r, d, t))))
+          .child(line(icon("user", 14, t.muted)).child(div().flex_1().min_w(0).when(!assigned.length, (e) => e.text_color(t.muted)).child(assigned.length ? `Assigned to ${assigned.join(", ")}` : "No one assigned")))
+          .child(line(icon("eye", 14, t.muted)).child(asked.length ? h_flex().flex_1().min_w(0).flex_wrap().py(7).gap(12).children(asked.map(({ name, state }) => {
+            const [glyph, color, words] = VERDICT[state];
+            return h_flex().id(`reviewer-${name}`).flex_none().gap(5).items_center().tooltip(`${name} ${words}`).accessibility_label(`${name} ${words}`).child(icon(glyph, 13, color(t))).child(name);
+          })) : div().flex_1().text_color(t.muted).child("No reviewers")))
           .when(local, (e) => e.child(v_flex().px(7).py(6).border_t(1).border_color(t.border).child(this.checkRows(d, t))))
           .when(!local && state !== "none", (e) => e.child(line(this.stateIcon(state, t, 14)).child({ pass: "Checks passed", fail: "Checks failing", pending: "Checks running", skip: "Checks skipped" }[state])))))
         .when(!this.detail, (e) => e.child(this.detailError ? div().text_color(red(t)).child(this.detailError) : v_flex().id("waiting").accessibility_label("Loading").gap(16)
-          .when(pr, (e) => e.child(v_flex().rounded(9).border_1().border_color(t.border).children([210, 150, 180].map((width, i) => line(this.bar(14, t, 14).flex_none(), !i).child(this.bar(width, t))))))
+          .when(pr, (e) => e.child(v_flex().rounded(9).border_1().border_color(t.border).children([210, 110, 150, 120, 180].map((width, i) => line(this.bar(14, t, 14).flex_none(), !i).child(this.bar(width, t))))))
           .child(v_flex().gap(11).children(["96%", "88%", "92%", "54%"].map((width) => this.bar(width, t))))))
-        .when(Boolean(this.detail), (e) => e.child(d.body?.trim() ? text(`body-${d.url}`, d.body) : div().text_color(t.muted).child("No description"))
-          .children(thread.map((c, i) => v_flex().gap(6).pt(12).border_t(1).border_color(t.border)
-            .child(h_flex().gap(8).text_size(12).text_color(t.muted).child(div().font_semibold().text_color(t.foreground).child(login(c.author))).child(ago(c.createdAt)).children(c.review ? [c.review] : []))
-            .child(text(`comment-${d.url}-${i}`, c.body ?? ""))))))
+        .when(Boolean(this.detail), (e) => e.child(d.body?.trim() ? this.text(`body-${d.url}`, d.body) : div().text_color(t.muted).child("No description"))
+          .child(h_flex().mt(6).pt(14).gap(6).border_t(1).border_color(t.border).text_size(12).text_color(t.muted).child(div().font_medium().child("Conversation")).child(div().text_size(11).child(said.length ? String(said.length) : "")))
+          .when(!said.length, (e) => e.child(div().text_color(t.muted).child("No comments yet")))
+          .children(said.map((c, i) => v_flex().gap(8).when(i > 0, (e) => e.pt(12).border_t(1).border_color(t.border)).child(this.byline(c, t))
+            .when(Boolean(c.body?.trim()), (e) => e.child(this.text(`said-${d.url}-${i}`, c.body))).children((c.threads ?? []).map((th) => this.thread(th, t)))))))
       .when(local && (d.state === "OPEN" || Boolean(this.notes[number])), (e) => e.child(this.confirm ? this.confirmView(r, d, t) : this.footer(r, d, t)));
+  }
+
+  text(id, body) { return TextView.markdown(id, body.length > BODY ? `${body.slice(0, BODY)}\n\n…` : body).selectable(true); }
+
+  byline(c, t) {
+    const [glyph, color, words] = VERDICT[c.state] ?? [];
+    return h_flex().gap(8).items_center().text_size(12).text_color(t.muted).child(div().font_semibold().text_color(t.foreground).child(login(c.author)))
+      .when(Boolean(words) && c.state !== "COMMENTED", (e) => e.child(h_flex().gap(5).items_center().text_color(color(t)).child(icon(glyph, 12, color(t))).child(words))).child(ago(c.createdAt));
+  }
+
+  // Comments on a line of the code. A resolved thread is folded until it's clicked.
+  thread(th, t) {
+    const open = th.resolved === this.turned.has(th.id), cut = th.path.lastIndexOf("/") + 1, place = `${th.path.slice(cut)}${th.line ? `:${th.line}` : ""}`;
+    return v_flex().flex_none().rounded(7).border_1().border_color(t.border)
+      .child(h_flex().id(`thread-${th.id}`).h(30).px(9).gap(7).items_center().rounded(6).cursor_pointer().text_size(12).text_color(t.muted).accessibility_label(`${open ? "Fold" : "Show"} the comments on ${place}`).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { if (!this.turned.delete(th.id)) this.turned.add(th.id); cx.notify(); })
+        .child(div().flex_none().max_w("70%").truncate().font_family(mono()).text_size(11.5).text_color(t.foreground).child(place)).child(div().flex_1().min_w(0).truncate().font_family(mono()).text_size(11).child(th.path.slice(0, cut)))
+        .children([th.resolved ? "Resolved" : th.outdated ? "Outdated" : ""].filter(Boolean).map((says) => div().flex_none().child(says))).child(icon(open ? "chevron-up" : "chevron-down", 12, t.muted)))
+      .when(open, (e) => e.children(th.comments.map((c, i) => v_flex().px(9).py(9).gap(6).border_t(1).border_color(t.border).child(this.byline(c, t)).child(this.text(`thread-${th.id}-${i}`, c.body ?? "")))));
   }
 
   footer(r, pr, t) {

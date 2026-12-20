@@ -6,6 +6,7 @@ A [Herdr](https://herdr.dev) pane for what's on GitHub beside what's in your ter
 
 - **Pull requests.** The one for the worktree you're in comes first. Each has its labels. Click one to see its checks, failures on top, each with its time and a link to its log. **Read** opens the description, reviews and comments.
 - **Worktrees without a PR**, with uncommitted files, commits ahead and behind, and the spaces open in each. Click a space's avatar to go there.
+- **Read** shows a pull request without leaving the pane: whether it can be merged and why not, who it's assigned to, its reviewers and their verdicts, the description, and the whole conversation with the comments on the code.
 - **Open in a worktree** checks a pull request out with `daft go pr:<number>`, which runs the repository's setup hooks if you've trusted them, then opens a space there. It works for pull requests from forks.
 - **Merge, change the base, mark as ready.** Each one asks first. After a merge it can also remove the worktree and delete the branch.
 - **Issues** of the repository, and **For you**: what waits for you across GitHub.

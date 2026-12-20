@@ -55,6 +55,12 @@ export const states = {
   merged: (v) => { v.r = make(); v.notes = { 7: "Merged, but its worktree stayed." }; read(v, login, { state: "MERGED" }); },
   merge: (v) => { v.r = make(); read(v, login); v.confirm = v.askMerge(v.r, login, { id: "squash", label: "Squash and merge" }); },
   mergeBlocked: (v) => { v.r = make({ repo: { ...repo, deleteBranchOnMerge: true } }); read(v, { ...failing, headRefName: "feat/search" }); v.confirm = v.askMerge(v.r, v.detail, { id: "squash", label: "Squash and merge" }); },
+  talk: (v) => {
+    v.r = make(); read(v, login, { mergeStateStatus: "BLOCKED", reviewDecision: "REVIEW_REQUIRED", assignees: [{ login: "me" }, { login: "ana" }], reviewRequests: [{ __typename: "Team", name: "Core", slug: "me/core" }] });
+    v.detail.reviews = [{ id: "a", author: { login: "ana" }, state: "CHANGES_REQUESTED", body: "", submittedAt: "2026-01-02T00:00:00Z" }, { id: "b", author: { login: "bo" }, state: "COMMENTED", body: "", submittedAt: "2026-01-03T00:00:00Z" }];
+    v.detail.threads = [false, true].map((resolved, i) => ({ id: `th${i}`, resolved, outdated: !resolved, path: "src/parser/index.js", line: resolved ? null : 12, comments: [{ author: null, body: "Why `null`?", createdAt: "2026-01-02T00:00:00Z", review: "b" }] }));
+  },
+  clash: (v) => { v.r = make(); read(v, login, { mergeable: "CONFLICTING", comments: [], reviews: [] }); v.open.repo = "me/other"; },
   ready: (v) => { v.r = make(); read(v, draft); v.confirm = { kind: "ready" }; },
   base: (v) => { v.r = make(); read(v, draft); v.confirm = { kind: "base", base: "main" }; },
   readOnly: (v) => { v.r = make({ repo: { ...repo, viewerPermission: "READ" } }); read(v, login); },

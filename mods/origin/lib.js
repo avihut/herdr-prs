@@ -52,6 +52,22 @@ export function blocker(pr) {
   return null;
 }
 
+export const login = (author) => (author?.login ?? "ghost").replace(/^app\//, "");
+
+// Who was asked for a review, and what each reviewer said last. Comments don't take back an earlier verdict.
+export function reviewers(pr) {
+  const said = new Map(), own = login(pr.author);
+  for (const { author, state } of pr.reviews ?? []) if (login(author) !== own && state !== "PENDING" && (state !== "COMMENTED" || !said.has(login(author)))) said.set(login(author), state);
+  for (const asked of pr.reviewRequests ?? []) said.set(asked.login ?? asked.name ?? asked.slug, "REQUESTED"); // again, after a review
+  return [...said].map(([name, state]) => ({ name, state }));
+}
+
+// What was said, oldest first. A review has the threads it started in the code, and one that only answered in others isn't shown.
+export function conversation({ comments = [], reviews = [], threads = [] }) {
+  const given = reviews.filter((v) => v.state !== "PENDING").map((v) => ({ ...v, createdAt: v.submittedAt, threads: threads.filter((th) => th.comments[0]?.review === v.id) }));
+  return [...comments, ...given.filter((v) => v.body?.trim() || v.threads.length || v.state !== "COMMENTED")].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+}
+
 // The ways of merging this repository allows, the usual one first.
 const METHODS = [["squash", "Squash and merge", "squashMergeAllowed"], ["merge", "Create a merge commit", "mergeCommitAllowed"], ["rebase", "Rebase and merge", "rebaseMergeAllowed"]];
 export const methods = (repo) => METHODS.filter(([, , allowed]) => repo?.[allowed]).map(([id, label]) => ({ id, label }));
