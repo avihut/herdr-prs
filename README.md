@@ -10,6 +10,7 @@ A [Herdr](https://herdr.dev) pane for what's on GitHub beside what's in your ter
 - **Merge, change the base, mark as ready.** Each one asks first. After a merge it can also remove the worktree and delete the branch.
 - **Issues** of the repository, and **For you**: what waits for you across GitHub.
 - **All your projects** are one click on the owner's name away, each with its open pull requests, its branches on origin and its local worktrees. The button beside the filter picks which of these numbers show. The list is what daft knows on that machine, so a repository you haven't cloned isn't in it. Back and forward retrace where you've been in the pane, with the arrows or the mouse's side buttons.
+- **No waiting on a switch.** Panes in other tabs and spaces share what's loaded: you see the last data at once while the new data loads.
 - A space that isn't in a repository asks which project it's for, and remembers.
 
 ## Install

@@ -45,6 +45,7 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 
 ## Watch out
 
+- Keep what was loaded in the module, not in the copy. Herdr makes a copy for each tab, and the module is shared by all of them and outlives them, so a pane opened again shows the last data at once and refreshes it. A closed copy's tasks are dropped: free its loading marks in `close()`, or nothing loads that repository again.
 - Ask GitHub about all the projects in one GraphQL query, with an alias for each. It costs one point. `gh` exits with 1 when one of them is gone, but still prints the rest.
 - `daft repo list` has no remote for some projects. `git remote get-url origin` knows them all, and expands `insteadOf` shorthands.
 - The repository is git's common directory (`git rev-parse --git-common-dir`). `--show-toplevel` fails in a bare root.

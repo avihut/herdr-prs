@@ -56,6 +56,14 @@ function explain(e) {
   return { title: "Couldn't load from GitHub", body: line.slice(0, 300) };
 }
 
+// What was loaded. Module code is shared by every copy of the pane and outlives them, so one in another tab or
+// space, or opened again, shows what the last one had at once and refreshes it. Each key is `this.<key>` in a copy.
+const KEPT = {
+  repos: new Map(), found: new Map(), details: new Map(), // by place, by terminal folder, by "owner/name#number"
+  projects: null, projectsOn: null, projectsAt: 0, machines: new Map(), // one machine's, and the other machines' put aside
+  inbox: null, inboxError: null, inboxAt: 0, inboxLoading: null, unread: new Set(),
+};
+
 export default class Origin extends View {
   init(_props, cx) {
     const start = props() ?? {};
@@ -63,16 +71,22 @@ export default class Origin extends View {
     if (this.menu) { this.at = 0; this.handle = cx.focus_handle(); this.handle.focus(); return; }
     this.tab = NAMES[localStorage.getItem("tab")] ? localStorage.getItem("tab") : "prs";
     this.pins = JSON.parse(localStorage.getItem("pins") ?? "{}"); // space -> the repository picked for it
-    this.repos = new Map(); this.found = new Map();
     this.natural = this.r = undefined; // the terminal's repository and the one shown. undefined: looking, null: not in one
     this.all = false; // the projects are shown, to pick one
     this.trail = { past: [], future: [] };
-    this.open = this.detail = this.detailError = this.confirm = this.busy = this.projects = null; this.projectsAt = 0;
-    this.notes = {}; this.inbox = null; this.inboxAt = 0; this.unread = new Set(); this.at = 0;
+    this.open = this.detail = this.detailError = this.confirm = this.busy = null;
+    this.notes = {}; this.at = 0;
     this.query = InputState.new({ placeholder: "Find a project" });
     this.query.on("change", (_e, cx) => { this.at = 0; cx.notify(); });
     this.query.on("submit", (_e, cx) => this.choose(this.matching()[this.at], cx));
     cx.timer.every(3000, (cx) => cx.notify()); // render starts what is due
+  }
+
+  // Herdr drops what a closed copy had running, so another copy must be free to start it again.
+  async close() {
+    for (const r of this.repos.values()) { if (r.loading === this) r.loading = null; if (r.reading === this) r.reading = null; }
+    if (this.inboxLoading === this) { this.inboxLoading = null; this.inboxAt = 0; }
+    if (this.listing) this.projectsAt = 0;
   }
 
   // Where the terminal looked at last is. This pane has no folder, so a click in it changes nothing.
@@ -108,25 +122,25 @@ export default class Origin extends View {
     const { cwd, on, space } = this.place(), where = JSON.stringify([cwd, on, this.pins[space] ?? null]);
     if (where === this.where) return;
     this.where = where; this.cwd = cwd;
+    const known = this.found.get(where);
+    if (known !== undefined) this.settle(on, known);
+    if (known) return; // a folder that isn't in a repository can become one, so ask again
     cx.spawn(async (cx) => {
       await null;
-      let at = this.found.get(where);
-      if (!at) {
-        const git = cwd ? await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }).catch(() => null) : null;
-        if (git?.code === 0) at = { folder: repoFolder(git.stdout.trim()) };
-        else if (this.pins[space]) at = { folder: this.pins[space], pinned: true };
-        if (at) this.found.set(where, at);
-      }
-      if (this.where !== where) return;
-      const natural = at ? this.repo(on, at.folder) : null;
-      this.pinned = Boolean(at?.pinned);
-      if (natural !== this.natural && natural !== this.r) {
-        this.trail = { past: [], future: [] };
-        this.show({ tab: this.tab, all: false, r: natural, ...(this.open?.repo ? { open: this.open, detail: this.detail } : { open: null, detail: null }) });
-      }
-      this.natural = natural;
-      cx.notify();
+      const git = cwd ? await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }).catch(() => null) : null;
+      const at = git?.code === 0 ? { folder: repoFolder(git.stdout.trim()) } : this.pins[space] ? { folder: this.pins[space], pinned: true } : null;
+      this.found.set(where, at);
+      if (this.where === where) { this.settle(on, at); cx.notify(); }
     });
+  }
+  settle(on, at) {
+    const natural = at ? this.repo(on, at.folder) : null;
+    this.pinned = Boolean(at?.pinned);
+    if (natural !== this.natural && natural !== this.r) {
+      this.trail = { past: [], future: [] };
+      this.show({ tab: this.tab, all: false, r: natural, ...(this.open?.repo ? { open: this.open, detail: this.detail } : { open: null, detail: null }) });
+    }
+    this.natural = natural;
   }
 
   // ---- where you are in the pane, and back and forward through it
@@ -155,7 +169,7 @@ export default class Origin extends View {
 
   load(r, cx, force) {
     if (r.loading) return;
-    r.loading = true;
+    r.loading = this;
     const slow = force || !r.repo || Date.now() - r.slowAt > SLOW;
     cx.spawn(async (cx) => {
       try {
@@ -170,7 +184,7 @@ export default class Origin extends View {
         if (this.r === r && this.open && !this.open.repo) await this.read(r, this.open);
       } catch (e) { r.error = explain(e); }
       finally {
-        r.loading = false;
+        r.loading = null;
         r.next = Date.now() + (r.prs.some((pr) => count(pr.checks, "pending") || pr.mergeable === "UNKNOWN") ? RUNNING : IDLE);
         cx.notify();
       }
@@ -179,7 +193,7 @@ export default class Origin extends View {
 
   // git names the worktrees at once; daft's facts about them take seconds in a large repository.
   readTrees(r, cx) {
-    r.reading = true;
+    r.reading = this;
     cx.spawn(async (cx) => {
       const from = Date.now();
       try {
@@ -188,13 +202,16 @@ export default class Origin extends View {
         r.facts = JSON.parse(await this.call(r.on, "daft", ["list", "--columns=-pr", "--format", "json"], { cwd: r.folder, timeout: 60000 }));
         r.trees = worktrees(listed, r.facts); r.daft = true;
       } catch (e) { if (e.missing) r.daft = false; } // without daft: the worktrees, not their facts
-      finally { r.reading = false; r.treesNext = Date.now() + Math.max(30000, 10 * (Date.now() - from)); cx.notify(); }
+      finally { r.reading = null; r.treesNext = Date.now() + Math.max(30000, 10 * (Date.now() - from)); cx.notify(); }
     });
   }
 
   loadProjects(on, cx) {
-    if (this.projectsOn !== on) this.projects = null;
-    this.projectsOn = on; this.projectsAt = Date.now();
+    if (this.projectsOn !== on) {
+      this.machines.set(this.projectsOn, this.projects);
+      this.projects = this.machines.get(on) ?? null;
+    }
+    this.projectsOn = on; this.projectsAt = Date.now(); this.listing = true;
     cx.spawn(async (cx) => {
       let found = null;
       try { found = JSON.parse(await this.call(on, "daft", ["repo", "list", "--format", "json"])).filter((p) => !p.removed_at && p.worktrees); } catch {} // no worktrees: it's gone from the disk
@@ -204,6 +221,7 @@ export default class Origin extends View {
       cx.notify();
       const origins = await this.origins(on, projects).catch(() => []);
       projects.forEach((p, i) => { p.origin = origins[i] === undefined ? p.origin ?? {} : origins[i]; });
+      this.listing = false;
       cx.notify();
     });
   }
@@ -219,7 +237,7 @@ export default class Origin extends View {
   }
 
   loadInbox(cx) {
-    this.inboxLoading = true; this.inboxAt = Date.now();
+    this.inboxLoading = this; this.inboxAt = Date.now();
     cx.spawn(async (cx) => {
       try {
         const { data } = JSON.parse(await this.call(null, "gh", ["api", "graphql", "-f", `query=${QUERY}`, ...GROUPS.flatMap(([id, , q]) => ["-f", `${id}=is:open archived:false ${q} sort:updated-desc`])]));
@@ -233,22 +251,25 @@ export default class Origin extends View {
         const unread = await this.call(null, "gh", ["api", "notifications", "--paginate", "-q", '.[] | select(.subject.url != null) | .subject.url | capture("repos/(?<r>[^/]+/[^/]+)/(issues|pulls)/(?<n>[0-9]+)$") | "\\(.r)#\\(.n)"']).catch(() => "");
         this.unread = new Set(unread.split("\n"));
       } catch (e) { this.inboxError = explain(e); }
-      finally { this.inboxLoading = false; cx.notify(); }
+      finally { this.inboxLoading = null; cx.notify(); }
     });
   }
 
   async read(r, open) {
     const repo = open.repo ?? r.repo.nameWithOwner, args = [open.kind === "prs" ? "pr" : "issue", "view", String(open.number), "-R", repo, "--json", READ[open.kind]];
     try {
-      const detail = JSON.parse(await this.call(open.repo ? null : r.on, "gh", args));
-      if (this.open === open) { this.detail = { ...detail, checks: checks(detail.statusCheckRollup) }; this.detailError = null; }
+      const raw = JSON.parse(await this.call(open.repo ? null : r.on, "gh", args)), detail = { ...raw, checks: checks(raw.statusCheckRollup) }, key = `${repo}#${open.number}`;
+      this.details.delete(key); this.details.set(key, detail);
+      if (this.details.size > LIMIT) this.details.delete(this.details.keys().next().value);
+      if (this.open === open) { this.detail = detail; this.detailError = null; }
     } catch (e) { if (this.open === open && !this.detail) this.detailError = explain(e).body; }
   }
 
   pick(kind, item, cx, confirm = null) {
     // An item from "For you" keeps its own repository, unless that is the one shown.
     const open = { kind, number: item.number, item, repo: item.repo === this.r?.repo?.nameWithOwner ? undefined : item.repo };
-    this.go({ open, detail: null }, cx);
+    const before = this.details.get(`${open.repo ?? this.r.repo.nameWithOwner}#${open.number}`);
+    this.go({ open, detail: before ? { ...before, ...item } : null }, cx); // the list's own facts are newer
     this.confirm = confirm;
     this.reread(cx);
   }
@@ -722,3 +743,5 @@ export default class Origin extends View {
         : r === null || this.all ? this.picker(t) : r === undefined ? v_flex().px(8).py(6).child(this.waiting("pull requests", t)) : this.tab === "issues" ? this.issueList(r, t) : this.prList(r, t)));
   }
 }
+
+for (const key of Object.keys(KEPT)) Object.defineProperty(Origin.prototype, key, { get: () => KEPT[key], set: (value) => { KEPT[key] = value; } });
