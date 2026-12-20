@@ -13,7 +13,7 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 3. **The list.**
    - **This worktree**: its pull request, expanded the first time.
    - **Open**, with a count, and how many are failing and running at the right. A row has a 16px status icon (red cross, turning ring, green tick, or the pull request glyph without checks), the title on as many lines as it needs, then number, author, age, lines added and removed, and two of its labels, `+1` for the rest. A label is a 17px pill in its own color, worked out as GitHub does it: solid in light mode, a tint with a lighter text and border in dark mode.
-   - Expanded, a row becomes a card: all its labels, the failing and running checks with their times, one line for the rest ("12 passed, 3 skipped") that opens them, and a row of buttons.
+   - Expanded, a row becomes a card: all its labels, the failing and running checks with their times, one line for the rest ("12 passed, 3 skipped", with a down arrow) that opens them and then says "Show fewer" with an up arrow and no status, and a row of buttons.
    - **Worktrees without a PR**: the branch, then uncommitted files in orange, commits ahead and behind, whether it's pushed, and the age of the last commit. At the right, the spaces open in it as 18px avatars with a status mark, or **Open**.
    - **Closed and merged**, folded.
 4. **One pull request.** Its number in the header, with copy link. The title at 17px, its state, author, files and lines, then a card with three parts: the branch and its base, the worktree, and the checks. Below it the description and the conversation as Markdown. A bar at the bottom says whether it can be merged and has the button.
@@ -34,6 +34,7 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 - The button names what stands in the way: "4 checks failing", "Conflicts", "Needs review", "Behind its base", "Draft".
 - `ctrl-shift-g` opens the pane at the right of the shown tab and closes it.
 - Only the icons of running work turn, with `.spin(1300)`. It's drawn about 30 times a second, so the ring has a tail that fades over most of a turn and the steps don't show. These are the only things that turn, and only loading bars pulse, with `.loop()`.
+- A card slides open and shut in 200 ms, and when its checks unfold. `.transition("height")` needs numbers on both ends: measure the content with `on_size_change`, and give the box around it that height, or 0.
 
 ## Built from
 

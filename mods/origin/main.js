@@ -16,6 +16,7 @@ const BODY = 20000; // characters of a description or comment drawn
 const TIMEOUT = 30000, HOOKS = 600000; // daft runs a repository's setup hooks, which install things
 const RUNNING = 15000, IDLE = 60000, SLOW = 120000; // reload after: checks running, nothing running, the rest
 const TURN = 1300; // ms for a spinner's turn. Herdr draws 30 steps a second, so a quicker one is seen to jump
+const SLIDE = 200; // ms for a pull request's card to open or close
 const REPO = "nameWithOwner,url,defaultBranchRef,viewerPermission,deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed,issues";
 const OPEN = "number,title,author,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,url,updatedAt,additions,deletions,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,labels";
 const READ = { prs: `${OPEN},body,createdAt,changedFiles,comments,reviews`, issues: "number,title,body,author,state,createdAt,updatedAt,labels,comments,url" };
@@ -76,6 +77,7 @@ export default class Origin extends View {
     this.trail = { past: [], future: [] };
     this.open = this.detail = this.detailError = this.confirm = this.busy = null;
     this.notes = {}; this.at = 0;
+    this.tall = new Map(); this.folding = new Map(); // by a pull request's url: its card's height, and "open" or "shut" while that starts or runs
     this.query = InputState.new({ placeholder: "Find a project" });
     this.query.on("change", (_e, cx) => { this.at = 0; cx.notify(); });
     this.query.on("submit", (_e, cx) => this.choose(this.matching()[this.at], cx));
@@ -417,7 +419,7 @@ export default class Origin extends View {
       .children((all ? pr.checks : urgent).map(row))
       .when(rest > 0, (e) => e.child(h_flex().id(`checks-${pr.number}`).h(25).px(4).gap(9).flex_none().items_center().rounded(5).cursor_pointer().hover((s) => s.bg(t.hover)).text_size(12).text_color(t.muted)
         .on_click((_e, cx) => { cx.stop_propagation(); if (!this.r.all.delete(pr.number)) this.r.all.add(pr.number); cx.notify(); })
-        .child(this.stateIcon(count(pr.checks, "pass") ? "pass" : "skip", t, 13)).child(div().flex_1().child(all ? "Show fewer" : said)).child(icon(all ? "chevron-down" : "chevron-right", 12, t.muted))))
+        .child(all ? div().size(13).flex_none() : this.stateIcon(count(pr.checks, "pass") ? "pass" : "skip", t, 13)).child(div().flex_1().child(all ? "Show fewer" : said)).child(icon(all ? "chevron-up" : "chevron-down", 12, t.muted))))
       .when(!pr.checks.length, (e) => e.child(div().h(25).px(4).text_size(12).text_color(t.muted).child("No checks")));
   }
 
@@ -442,11 +444,35 @@ export default class Origin extends View {
     return [h_flex().gap(8).items_start().text_size(12).text_color(busy ? t.muted : red(t)).children(busy ? [icon("spinner", 13, t.working).spin(TURN)] : []).child(div().flex_1().min_w(0).child(busy ?? note))];
   }
 
+  // Opens or closes a pull request's card. A closing one stays drawn until it has slid shut.
+  fold(r, pr, cx) {
+    const was = this.folding.get(pr.url);
+    if (r.expanded.delete(pr.number)) {
+      this.folding.set(pr.url, "shut");
+      cx.timer.after(SLIDE + 50, (cx) => { if (this.folding.get(pr.url) === "shut" && !r.expanded.has(pr.number)) { this.folding.delete(pr.url); cx.notify(); } });
+    } else {
+      r.expanded.add(pr.number);
+      if (was === "shut") this.folding.delete(pr.url); else this.folding.set(pr.url, "open"); // at 0 until it's measured
+    }
+    cx.notify();
+  }
+
+  // Herdr slides between two heights given as numbers, so the card's content is measured and the box around it given that.
+  slide(pr, body) {
+    const height = this.folding.has(pr.url) ? 0 : this.tall.get(pr.url);
+    return v_flex().id(`pr-card-${pr.number}`).flex_none().overflow_hidden().when(height !== undefined, (e) => e.h(height)).transition("height", { duration: SLIDE, easing: "ease-out" })
+      .child(body.id(`pr-body-${pr.number}`).flex_none().on_size_change((size, cx) => {
+        this.tall.set(pr.url, Math.ceil(size.height / settings().zoom));
+        if (this.folding.get(pr.url) === "open") this.folding.delete(pr.url);
+        cx.notify();
+      }));
+  }
+
   prRow(r, pr, t) {
-    const open = r.expanded.has(pr.number), review = REVIEW[pr.reviewDecision];
-    return v_flex().id(`pr-${pr.number}`).flex_none().rounded(9).border_1().border_color(open ? t.border : t.background).when(open, (e) => e.bg(t.surface))
+    const open = r.expanded.has(pr.number), card = open || this.folding.has(pr.url), review = REVIEW[pr.reviewDecision];
+    return v_flex().id(`pr-${pr.number}`).flex_none().rounded(9).border_1().border_color(card ? t.border : t.background).when(card, (e) => e.bg(t.surface))
       .child(h_flex().id(`pr-head-${pr.number}`).px(8).py(8).gap(10).items_start().rounded(8).cursor_pointer().hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { if (!r.expanded.delete(pr.number)) r.expanded.add(pr.number); cx.notify(); }).on_mouse_down("right", (_e, cx) => this.menuFor(pr, cx))
+        .on_click((_e, cx) => this.fold(r, pr, cx)).on_mouse_down("right", (_e, cx) => this.menuFor(pr, cx))
         .child(div().pt(1).flex_none().child(this.stateIcon(overall(pr.checks), t, 16)))
         .child(v_flex().flex_1().min_w(0).gap(3)
           .child(div().font_medium().child(pr.title))
@@ -454,12 +480,12 @@ export default class Origin extends View {
             .when(pr.isDraft, (e) => e.child("Draft")).when(Boolean(review) && pr.reviewDecision !== "REVIEW_REQUIRED", (e) => e.child(div().text_color(t[review[1]]).child(review[0])))
             .when(pr.baseRefName !== r.repo.defaultBranchRef.name, (e) => e.child(`into ${pr.baseRefName}`)).children(this.labels(pr.labels, open ? Infinity : 2))))
         .child(div().pt(2).flex_none().child(icon(open ? "chevron-down" : "chevron-right", 13, t.muted))))
-      .when(open, (e) => e
+      .when(card, (e) => e.child(this.slide(pr, v_flex()
         .child(v_flex().pl(32).pr(8).pb(7).child(this.checkRows(pr, t)))
         .children(this.note(pr, t).map((n) => div().pl(36).pr(10).pb(8).child(n)))
         .child(h_flex().px(8).py(8).gap(6).items_center().flex_wrap().border_t(1).border_color(t.border)
           .child(this.button(`read-${pr.number}`, "Read", t, { onClick: (cx) => this.pick("prs", pr, cx) })).children(this.worktreeButtons(r, pr, t)).child(div().flex_1())
-          .children(this.next(r, pr, t, (cx, confirm) => this.pick("prs", pr, cx, confirm)))));
+          .children(this.next(r, pr, t, (cx, confirm) => this.pick("prs", pr, cx, confirm)))))));
   }
 
   treeRow(r, tree, t) {
