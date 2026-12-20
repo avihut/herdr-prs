@@ -111,6 +111,20 @@ export function step(trail, from, to) {
   return view;
 }
 
+// ---- labels
+
+// A label as GitHub draws it from its one color. In light mode it's solid, with black or white text. In dark
+// mode it's a tint, and the text and border are the color made light enough to read. The numbers are GitHub's.
+export function labelColors(hex, dark) {
+  const rgb = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255), seen = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  const light = (Math.max(...rgb) + Math.min(...rgb)) / 2, room = (l) => 1 - Math.abs(2 * l - 1);
+  // The same hue and saturation at another lightness.
+  const at = (l) => `#${rgb.map((c) => Math.round(255 * (l + (room(light) ? ((c - light) * room(l)) / room(light) : 0))).toString(16).padStart(2, "0")).join("")}`;
+  if (!dark) return { bg: `#${hex}`, text: seen < 0.453 ? "#ffffff" : "#000000", border: seen > 0.96 ? at(light - 0.25) : `#${hex}` };
+  const text = at(Math.min(1, light + Math.max(0, 0.6 - seen)));
+  return { bg: `#${hex}2e`, text, border: `${text}4d` };
+}
+
 // ---- what each project has on GitHub
 
 export const toggled = (list, id) => (list.includes(id) ? list.filter((other) => other !== id) : [...list, id]);

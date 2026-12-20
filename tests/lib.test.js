@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled } from "../mods/origin/lib.js";
+import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors } from "../mods/origin/lib.js";
 
 const run = (name, conclusion, startedAt = "2026-01-01T00:00:00Z", status = "COMPLETED") => ({ __typename: "CheckRun", name, conclusion, startedAt, status });
 
@@ -131,4 +131,13 @@ test("one question counts for every project, and one without an answer doesn't c
 test("a number is switched off and on again, and the others stay as they are", () => {
   assert.deepEqual(toggled([], "branches"), ["branches"]);
   assert.deepEqual(toggled(["prs", "branches"], "branches"), ["prs"]);
+});
+
+test("a label is colored as on GitHub", () => {
+  assert.deepEqual(labelColors("d73a4a", false), { bg: "#d73a4a", text: "#ffffff", border: "#d73a4a" });
+  assert.equal(labelColors("a2eeef", false).text, "#000000");
+  assert.deepEqual(labelColors("ffffff", false), { bg: "#ffffff", text: "#000000", border: "#bfbfbf" });
+  assert.deepEqual(labelColors("a2eeef", true), { bg: "#a2eeef2e", text: "#a2eeef", border: "#a2eeef4d" }); // light enough as it is
+  assert.deepEqual(labelColors("000000", true), { bg: "#0000002e", text: "#999999", border: "#9999994d" });
+  assert.match(labelColors("0000ff", true).text, /^#(..)\1ff$/); // still blue
 });

@@ -8,7 +8,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "gpui-base";
 import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, home, openOverlay, closeOverlay } from "herdr";
-import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled } from "./lib.js";
+import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors } from "./lib.js";
 
 const MOD = "origin", WIDTH = 496;
 const LIMIT = 50; // rows asked of each list
@@ -429,7 +429,7 @@ export default class Origin extends View {
           .child(div().font_medium().child(pr.title))
           .child(h_flex().flex_wrap().gap(8).items_center().text_size(11.5).text_color(t.muted).child(`#${pr.number}`).child(login(pr.author)).child(ago(pr.updatedAt)).children(this.changes(pr, t))
             .when(pr.isDraft, (e) => e.child("Draft")).when(Boolean(review) && pr.reviewDecision !== "REVIEW_REQUIRED", (e) => e.child(div().text_color(t[review[1]]).child(review[0])))
-            .when(pr.baseRefName !== r.repo.defaultBranchRef.name, (e) => e.child(`into ${pr.baseRefName}`)).children(this.labels(pr.labels, t, open ? Infinity : 2))))
+            .when(pr.baseRefName !== r.repo.defaultBranchRef.name, (e) => e.child(`into ${pr.baseRefName}`)).children(this.labels(pr.labels, open ? Infinity : 2))))
         .child(div().pt(2).flex_none().child(icon(open ? "chevron-down" : "chevron-right", 13, t.muted))))
       .when(open, (e) => e
         .child(v_flex().pl(32).pr(8).pb(7).child(this.checkRows(pr, t)))
@@ -486,12 +486,12 @@ export default class Origin extends View {
     return d.state === "MERGED" ? ["Merged", t.ansi5, "merged"] : d.state === "CLOSED" ? ["Closed", red(t), "pr"] : d.isDraft ? ["Draft", t.muted, "pr-draft"] : ["Open", t.ansi2, "pr"];
   }
 
-  label(l, t) {
-    return h_flex().flex_none().h(16).px(5).gap(4).items_center().rounded(8).border_1().border_color(t.border).text_size(10.5).text_color(t.muted)
-      .child(div().size(6).flex_none().rounded(3).bg(`#${l.color || "888888"}`)).child(div().max_w(96).truncate().child(l.name));
+  label(l) {
+    const c = labelColors(l.color || "ededed", settings().dark);
+    return h_flex().flex_none().h(17).px(6).items_center().rounded(9).border_1().border_color(c.border).bg(c.bg).text_size(10.5).font_medium().text_color(c.text).child(div().max_w(120).truncate().child(l.name));
   }
 
-  labels(list = [], t, most = 2) { return [...list.slice(0, most).map((l) => this.label(l, t)), ...(list.length > most ? [`+${list.length - most}`] : [])]; }
+  labels(list = [], most = 2) { return [...list.slice(0, most).map((l) => this.label(l)), ...(list.length > most ? [`+${list.length - most}`] : [])]; }
 
   itemRow(kind, it, t, group) {
     const [, color, name] = this.stateOf(kind, it, t), fresh = it.repo && this.unread.has(`${it.repo}#${it.number}`), review = REVIEW[it.reviewDecision];
@@ -502,7 +502,7 @@ export default class Origin extends View {
         .child(h_flex().min_w(0).gap(7).items_center().child(div().min_w(0).truncate().child(it.title)).when(Boolean(fresh), (e) => e.child(div().id(`new-${it.url}`).size(7).flex_none().rounded(4).bg(t.accent).tooltip("Unread on GitHub"))))
         .child(h_flex().flex_wrap().gap(8).items_center().text_size(11.5).text_color(t.muted).child(`${it.repo ?? ""}#${it.number}`).child(login(it.author)).child(ago(it.updatedAt))
           .when(Boolean(review) && it.reviewDecision !== "REVIEW_REQUIRED", (e) => e.child(div().text_color(t[review[1]]).child(review[0])))
-          .children(this.labels(it.labels, t))));
+          .children(this.labels(it.labels))));
   }
 
   issueList(r, t) {
@@ -536,7 +536,7 @@ export default class Origin extends View {
         .child(h_flex().flex_wrap().gap(10).items_center().text_size(12).text_color(t.muted)
           .child(h_flex().flex_none().gap(5).items_center().font_medium().text_color(color).child(icon(name, 13, color)).child(word))
           .child(`${login(d.author)}, ${ago(d.createdAt ?? d.updatedAt)}`).when(d.changedFiles !== undefined, (e) => e.child(plural(d.changedFiles, "file"))).children(this.changes(d, t))
-          .when(Boolean(review), (e) => e.child(div().text_color(t[review[1]]).child(review[0]))).children((d.labels ?? []).map((l) => this.label(l, t))))
+          .when(Boolean(review), (e) => e.child(div().text_color(t[review[1]]).child(review[0]))).children((d.labels ?? []).map((l) => this.label(l))))
         .when(pr && Boolean(this.detail), (e) => e.child(v_flex().flex_none().rounded(9).border_1().border_color(t.border).text_size(12.5)
           .child(line(icon("branch", 14, t.muted), true).child(div().flex_1().min_w(0).truncate().font_family(mono()).text_size(12).child(d.headRefName)).child(div().flex_none().text_color(t.muted).child("into")).child(div().flex_none().max_w(160).truncate().font_family(mono()).text_size(12).child(d.baseRefName)))
           .when(local && d.state === "OPEN" && (Boolean(tree) || Boolean(r.daft)), (e) => e.child(line(icon("worktree", 14, t.muted))

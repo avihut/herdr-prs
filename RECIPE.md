@@ -12,7 +12,7 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 2. **Tabs, 38px.** Pull requests, Issues and For you, 26px high, the shown one on `selected`. Each count sits in a 16px pill of `foreground` at 12%. Over the projects there are two: Projects and For you.
 3. **The list.**
    - **This worktree**: its pull request, expanded the first time.
-   - **Open**, with a count, and how many are failing and running at the right. A row has a 16px status icon (red cross, turning ring, green tick, or the pull request glyph without checks), the title on as many lines as it needs, then number, author, age, lines added and removed, and two of its labels, `+1` for the rest.
+   - **Open**, with a count, and how many are failing and running at the right. A row has a 16px status icon (red cross, turning ring, green tick, or the pull request glyph without checks), the title on as many lines as it needs, then number, author, age, lines added and removed, and two of its labels, `+1` for the rest. A label is a 17px pill in its own color, worked out as GitHub does it: solid in light mode, a tint with a lighter text and border in dark mode.
    - Expanded, a row becomes a card: all its labels, the failing and running checks with their times, one line for the rest ("12 passed, 3 skipped") that opens them, and a row of buttons.
    - **Worktrees without a PR**: the branch, then uncommitted files in orange, commits ahead and behind, whether it's pushed, and the age of the last commit. At the right, the spaces open in it as 18px avatars with a status mark, or **Open**.
    - **Closed and merged**, folded.
