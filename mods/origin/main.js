@@ -533,7 +533,7 @@ export default class Origin extends View {
         .child(v_flex().pl(32).pr(8).pb(7).child(this.checkRows(pr, t)))
         .children(this.note(pr, t).map((n) => div().pl(36).pr(10).pb(8).child(n)))
         .child(h_flex().px(8).py(8).gap(6).items_center().flex_wrap().border_t(1).border_color(t.border)
-          .child(this.button(`read-${pr.number}`, "Read", t, { onClick: (cx) => this.pick("prs", pr, cx) })).children(this.worktreeButtons(r, pr, t)).child(div().flex_1())
+          .child(this.button(`read-${pr.number}`, "View details", t, { onClick: (cx) => this.pick("prs", pr, cx) })).children(this.worktreeButtons(r, pr, t)).child(div().flex_1())
           .children(this.next(r, pr, t, (cx, confirm) => this.pick("prs", pr, cx, confirm)))))));
   }
 
