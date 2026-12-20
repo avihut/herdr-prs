@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors } from "../mods/origin/lib.js";
+import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark } from "../mods/origin/lib.js";
 
 const run = (name, conclusion, startedAt = "2026-01-01T00:00:00Z", status = "COMPLETED") => ({ __typename: "CheckRun", name, conclusion, startedAt, status });
 
@@ -141,3 +141,5 @@ test("a label is colored as on GitHub", () => {
   assert.deepEqual(labelColors("000000", true), { bg: "#0000002e", text: "#999999", border: "#9999994d" });
   assert.match(labelColors("0000ff", true).text, /^#(..)\1ff$/); // still blue
 });
+
+test("a theme is dark by its background", () => { assert.deepEqual(["#000000", "#1e1e2eff", "#fafafa"].map(isDark), [true, true, false]); });

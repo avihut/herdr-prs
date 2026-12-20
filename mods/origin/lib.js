@@ -115,8 +115,11 @@ export function step(trail, from, to) {
 
 // A label as GitHub draws it from its one color. In light mode it's solid, with black or white text. In dark
 // mode it's a tint, and the text and border are the color made light enough to read. The numbers are GitHub's.
+const channels = (hex) => hex.replace("#", "").match(/../g).slice(0, 3).map((c) => parseInt(c, 16) / 255);
+const brightness = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+export const isDark = (hex) => brightness(channels(hex)) < 0.5;
 export function labelColors(hex, dark) {
-  const rgb = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255), seen = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  const rgb = channels(hex), seen = brightness(rgb);
   const light = (Math.max(...rgb) + Math.min(...rgb)) / 2, room = (l) => 1 - Math.abs(2 * l - 1);
   // The same hue and saturation at another lightness.
   const at = (l) => `#${rgb.map((c) => Math.round(255 * (l + (room(light) ? ((c - light) * room(l)) / room(light) : 0))).toString(16).padStart(2, "0")).join("")}`;

@@ -8,7 +8,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "gpui-base";
 import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, home, openOverlay, closeOverlay } from "herdr";
-import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors } from "./lib.js";
+import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark } from "./lib.js";
 
 const MOD = "origin", WIDTH = 496;
 const LIMIT = 50; // rows asked of each list
@@ -41,7 +41,8 @@ const AVATAR = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#
 
 const icon = (name, size, color) => svg(`mods/${MOD}/${name}.svg`).size(size).flex_none().text_color(color);
 const mono = () => settings().font_family ?? "JetBrains Mono";
-const red = (t) => (settings().dark ? t.ansi9 : t.ansi1); // plain red is hard to read on black
+// By the background: settings().dark is the computer's appearance, and a light theme can be on in a dark one.
+const red = (t) => (isDark(t.background) ? t.ansi9 : t.ansi1); // plain red is hard to read on black
 const login = (author) => (author?.login ?? "ghost").replace(/^app\//, "");
 
 // What went wrong, for a person.
@@ -487,7 +488,7 @@ export default class Origin extends View {
   }
 
   label(l) {
-    const c = labelColors(l.color || "ededed", settings().dark);
+    const c = labelColors(l.color || "ededed", isDark(theme().background));
     return h_flex().flex_none().h(17).px(6).items_center().rounded(9).border_1().border_color(c.border).bg(c.bg).text_size(10.5).font_medium().text_color(c.text).child(div().max_w(120).truncate().child(l.name));
   }
 
