@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, reviewers, conversation, absolute, unpictured } from "../mods/origin/lib.js";
+import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, reviewers, conversation, absolute, unpictured, cut, isWeb } from "../mods/origin/lib.js";
 
 const run = (name, conclusion, startedAt = "2026-01-01T00:00:00Z", status = "COMPLETED") => ({ __typename: "CheckRun", name, conclusion, startedAt, status });
 
@@ -179,4 +179,14 @@ test("a picture becomes a link, or its words in one", () => {
   assert.equal(unpictured("![A shot](a.png) ![](b.png) [![ci](x_(1).svg)](ci.md) [![ci][x]][ci]"), "[A shot](a.png) [Picture](b.png) [ci](ci.md) [ci][ci]");
   assert.equal(unpictured('<a href="x"><img src="y" alt="Docs"></a><img src="z">'), '<a href="x">Docs</a>');
   assert.equal(unpictured("```\n![a](b)\n```"), "```\n![a](b)\n```");
+});
+
+test("an odd text can't hold up the pane, and only web and mail links open", () => {
+  assert.equal(cut("abc", 3), "abc");
+  assert.equal(cut("abcd", 3), "abc\n\n…");
+  const from = performance.now();
+  for (const piece of ["![", "![a](", "![](((", "<img ", "]( ", "\n[x", "```a\n"]) absolute(unpictured(piece.repeat(20000 / piece.length)), "https://github.com/me/app", "README.md");
+  assert.ok(performance.now() - from < 1000);
+  for (const url of ["https://a.b", "http://a.b", "MAILTO:a@b.c"]) assert.ok(isWeb(url));
+  for (const url of ["file:///Applications/Calculator.app", "vscode://x", "javascript:alert(1)", "//a.b", " https://a.b", "a.md"]) assert.ok(!isWeb(url));
 });

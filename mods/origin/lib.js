@@ -172,18 +172,23 @@ export function withClones(known, printed) {
 
 const outsideCode = (markdown, change) => markdown.split(/(^ {0,3}```[\s\S]*?^ {0,3}```)/m).map((part, i) => (i % 2 ? part : change(part))).join("");
 
+// Other people's text: cut before anything searches it, and every search below stops after a set length, so an odd text can't freeze the pane.
+export const cut = (text, most) => (text.length > most ? `${text.slice(0, most)}\n\n…` : text);
+// Links in it can be to anything. A file, or an app's own address, isn't opened.
+export const isWeb = (url) => /^(https?|mailto):/i.test(url);
+
 // Herdr draws no pictures from the web in Markdown, and leaves a gap. Link to one by its description, or say that if it's in a link already.
 export const unpictured = (markdown) => outsideCode(markdown, (part) => part
-  .replace(/!\[([^\]]*)\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])(?=\s*\])/g, "$1")
-  .replace(/!\[([^\]]*)\](\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])/g, (_all, says, to) => `[${says || "Picture"}]${to}`)
-  .replace(/<img\b[^>]*>/gi, (tag) => /\balt=(["'])(.*?)\1/i.exec(tag)?.[2] ?? ""));
+  .replace(/!\[([^\]]{0,500})\](?:\((?:[^()]|\([^()]{0,500}\)){0,2000}\)|\[[^\]]{0,500}\])(?=\s{0,9}\])/g, "$1")
+  .replace(/!\[([^\]]{0,500})\](\((?:[^()]|\([^()]{0,500}\)){0,2000}\)|\[[^\]]{0,500}\])/g, (_all, says, to) => `[${says || "Picture"}]${to}`)
+  .replace(/<img\b[^>]{0,2000}>/gi, (tag) => /\balt=(["'])(.*?)\1/i.exec(tag)?.[2] ?? ""));
 
 // A README's links and pictures are relative to its file.
 export function absolute(markdown, url, path) {
   const folder = path.slice(0, path.lastIndexOf("/") + 1);
   const full = (to) => (/^([a-z][a-z\d+.-]*:|\/\/)/i.test(to) ? to : to.startsWith("#") ? url + to
     : `${url}/${/\.(png|jpe?g|gif|svg|webp)$/i.test(to) ? "raw" : "blob"}/HEAD/${to.startsWith("/") ? to.slice(1) : folder + to.replace(/^\.\//, "")}`);
-  return outsideCode(markdown, (part) => part.replace(/(\]\(\s*<?|\b(?:src|srcset|href)=["']|^ {0,3}\[[^\]]+\]:\s*<?)([^\s)"'>]+)/gm, (_all, before, to) => before + full(to)));
+  return outsideCode(markdown, (part) => part.replace(/(\]\(\s{0,9}<?|\b(?:src|srcset|href)=["']|^ {0,3}\[[^\]]{1,500}\]:\s{0,9}<?)([^\s)"'>]+)/gm, (_all, before, to) => before + full(to)));
 }
 
 // What a row needs to know of a repository on GitHub. GitHub's name wins: a remote can have an old one.

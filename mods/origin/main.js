@@ -8,7 +8,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "gpui-base";
 import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, home, openOverlay, closeOverlay } from "herdr";
-import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, login, reviewers, conversation, ABOUT, aboutOf, absolute, unpictured } from "./lib.js";
+import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, login, reviewers, conversation, ABOUT, aboutOf, absolute, unpictured, cut, isWeb } from "./lib.js";
 
 const MOD = "origin", WIDTH = 496;
 const LIMIT = 50; // rows asked of each list
@@ -227,7 +227,7 @@ export default class Origin extends View {
   async readme(r) {
     try {
       const { path, text } = await this.gh(r, ["api", `repos/${r.repo.nameWithOwner}/readme`, "-q", '{path,text:(.content|gsub("\\n";"")|@base64d)}']);
-      r.readme = unpictured(absolute(text, r.repo.url, path)); r.readmeError = null;
+      r.readme = unpictured(absolute(cut(text, BODY), r.repo.url, path)); r.readmeError = null;
     } catch (e) {
       if (/HTTP 404/.test(e.message)) { r.readme = ""; r.readmeError = null; } else r.readmeError = explain(e).body;
     }
@@ -324,7 +324,7 @@ export default class Origin extends View {
     const repo = open.repo ?? r.repo.nameWithOwner, on = open.repo ? null : r.on, pr = open.kind === "prs", [owner, name] = repo.split("/"), args = [open.kind === "prs" ? "pr" : "issue", "view", String(open.number), "-R", repo, "--json", READ[open.kind]];
     try {
       const [raw, threads] = (await Promise.all([this.call(on, "gh", args), pr ? this.call(on, "gh", ["api", "graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${open.number}`, "-f", `query=${THREADS}`, "-q", THREAD]) : "[]"])).map((out) => JSON.parse(out));
-      const said = (c) => ({ ...c, body: unpictured(c.body ?? "") });
+      const said = (c) => ({ ...c, body: unpictured(cut(c.body ?? "", BODY)) });
       const detail = { ...said(raw), comments: raw.comments.map(said), reviews: raw.reviews?.map(said), threads: threads.map((th) => ({ ...th, comments: th.comments.map(said) })), checks: checks(raw.statusCheckRollup) }, key = `${repo}#${open.number}`;
       this.details.delete(key); this.details.set(key, detail);
       if (this.details.size > LIMIT) this.details.delete(this.details.keys().next().value);
@@ -686,7 +686,7 @@ export default class Origin extends View {
       .when(local && (d.state === "OPEN" || Boolean(this.notes[number])), (e) => e.child(this.confirm ? this.confirmView(r, d, t) : this.footer(r, d, t)));
   }
 
-  text(id, body) { return TextView.markdown(id, body.length > BODY ? `${body.slice(0, BODY)}\n\n…` : body).selectable(true); }
+  text(id, body) { return TextView.markdown(id, body).selectable(true).on_link_click((url, cx) => { if (isWeb(url)) cx.open_url(url); }); }
 
   byline(c, t) {
     const [glyph, color, words] = VERDICT[c.state] ?? [];
