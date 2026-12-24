@@ -6,10 +6,10 @@ A pane beside your terminals with the pull requests of the repository you're wor
 
 ## What you see
 
-The pane is about 496px wide, on the theme's `background`, in the UI font at 13px. Secondary text is 11.5 to 12px in `muted`. Branch and check names use the terminal font at 12px.
+The pane is about 552px wide, on the theme's `background`, in the UI font at 13px. Secondary text is 11.5 to 12px in `muted`. Branch and check names use the terminal font at 12px.
 
-1. **Header, 42px.** The owner in `muted` and the repository in semibold, 14px. The owner is a button: it shows all the projects. While a pull request or an issue is read, its number follows and the repository is a button too, back to its list: `owner / repository / #12`. At the right, 26px icon buttons: open on GitHub, back, forward, refresh (it turns while loading). Those that come and go stand before back and forward, so these two never move.
-2. **Tabs, 38px.** Pull requests, Worktrees, Issues, About and For you, 26px high, the shown one on `selected`. Each count sits in a 16px pill of `foreground` at 12%. Under 450px the ones not shown have an icon for a name. A repository that isn't cloned here has no Worktrees. Over the projects there are two: Projects and For you.
+1. **Header, 42px.** The owner in `muted` and the repository in semibold, 14px. The owner is a button: it shows all the projects. While a pull request or an issue is read, its number follows and the repository is a button too, back to its list: `owner / repository / #12`. At the right, 26px icon buttons: back to the space's repository (only while another one is shown), open on GitHub, back, forward, refresh (it turns while loading). Those that come and go stand before back and forward, so these two never move.
+2. **Tabs, 38px.** Pull requests, Worktrees, Issues, About and For you, 26px high, the shown one on `selected`. Each count sits in a 16px pill of `foreground` at 12%. Each has a 14px icon before its name. Under 540px there's no room for the names, so all of them are an icon and a count, the shown one too, with the name as a tooltip. A repository that isn't cloned here has no Worktrees. Over the projects there are two: Projects and For you.
 3. **The list.**
    - **This worktree**: its pull request, expanded the first time.
    - **Open**, with a count, and how many are failing and running at the right. A row has a 16px status icon (red cross, turning ring, green tick, or the pull request glyph without checks), the title on as many lines as it needs, then number, author, age, lines added and removed, and two of its labels, `+1` for the rest. A label is a 17px pill in its own color, worked out as GitHub does it: solid in light mode, a tint with a lighter text and border in dark mode.

@@ -10,7 +10,7 @@ import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "g
 import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, home, openOverlay, closeOverlay } from "herdr";
 import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, login, reviewers, conversation, ABOUT, aboutOf, absolute, unpictured, cut, isWeb, usualFolder, branchFor, daftSays } from "./lib.js";
 
-const MOD = "origin", WIDTH = 496;
+const MOD = "origin", WIDTH = 552;
 const LIMIT = 50; // rows asked of each list
 const BODY = 20000; // characters of a description or comment drawn
 const TIMEOUT = 30000, HOOKS = 600000; // daft runs a repository's setup hooks, which install things
@@ -24,8 +24,8 @@ const READ = { prs: `${OPEN},body,createdAt,changedFiles,comments,reviews,review
 const THREADS = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{id isResolved isOutdated path line originalLine comments(first:50){nodes{author{login} body createdAt pullRequestReview{id}}}}}}}}";
 const THREAD = "[.data.repository.pullRequest.reviewThreads.nodes[]|{id,resolved:.isResolved,outdated:.isOutdated,path,line:(.line//.originalLine),comments:[.comments.nodes[]|{author,body,createdAt,review:.pullRequestReview.id}]}]";
 const NAMES = { prs: "Pull requests", worktrees: "Worktrees", issues: "Issues", about: "About", foryou: "For you" };
-const GLYPHS = { prs: "pr", worktrees: "worktree", issues: "issue", about: "repo", foryou: "user" }; // a narrow pane has no room for the names
-const NARROW = 450;
+const GLYPHS = { prs: "pr", worktrees: "worktree", issues: "issue", about: "repo", foryou: "user" };
+const NAMED = 540, NARROW = 450; // under these widths the tabs have no room for their names, and the buttons over the worktrees little for a margin
 const REVIEW = { APPROVED: ["Approved", "ansi2"], CHANGES_REQUESTED: ["Changes requested", "ansi1"], REVIEW_REQUIRED: ["Review required", "muted"] };
 // A reviewer's verdict: icon, color, words.
 const VERDICT = {
@@ -202,6 +202,9 @@ export default class Origin extends View {
   here() { return { tab: this.tab, all: this.all || this.r === null, r: this.r, open: this.open, detail: this.detail }; }
   show(view) { Object.assign(this, view); this.detailError = this.confirm = this.ask = null; this.more = false; }
   go(view, cx) { visit(this.trail, this.here()); this.show({ ...this.here(), ...view }); cx.notify(); }
+  // Whether what's shown is another repository's than the one the space's terminal is in.
+  elsewhere() { const own = this.natural; return Boolean(own) && (this.open?.repo ? this.open.repo !== own.repo?.nameWithOwner : this.r !== own); }
+  home(cx) { this.go({ all: false, open: null, detail: null, r: this.natural, tab: this.tab === "foryou" ? "prs" : this.tab }, cx); }
   travel(to, cx) {
     const view = step(this.trail, this.here(), to);
     if (!view) return;
@@ -1025,6 +1028,7 @@ export default class Origin extends View {
     return h_flex().h(42).flex_none().px(8).gap(2).items_center().text_size(14).when(Boolean(open), (e) => e.border_b(1).border_color(t.border))
       .child(h_flex().flex_1().min_w(0).pl(list || (r === undefined && !open) ? 8 : 4).items_center().children(title)) // the owner's button has its own 4
       .when(!open && !list && Boolean(r && !r.folder && r.daft), (e) => e.child(div().flex_none().mr(4).child(this.button("clone", "Clone", t, { disabled: !this.idle(r), onClick: (cx) => this.question(r, "clone", cx) }))))
+      .when(this.elsewhere(), (e) => e.child(this.iconButton("home", "locate", `Back to ${(this.natural.repo?.nameWithOwner ?? this.natural.folder).split("/").pop()}, this space's repository`, t, (cx) => this.home(cx))))
       .when(Boolean(open), (e) => e.child(this.iconButton("copy", this.copied ? "check" : "link", "Copy link", t, (cx) => {
         cx.write_to_clipboard(url); this.copied = true; cx.notify(); cx.timer.after(1500, (cx) => { this.copied = false; cx.notify(); });
       })))
@@ -1050,22 +1054,22 @@ export default class Origin extends View {
     const counts = { prs: list ? (this.projects && this.away ? this.listed().length : undefined) : r?.listed ? r.prs.length : broken ? undefined : null, worktrees: r?.trees.length || (r?.treesRead ? 0 : null), issues: issues ?? (broken ? undefined : null), foryou: sum ?? (this.inboxError ? undefined : null) };
     if (list) counts.prs ??= null;
     return h_flex().h(38).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border).children(Object.entries(names).filter(([, label]) => label).map(([id, label]) => {
-      const on = id === "foryou" ? this.tab === id : list ? this.tab !== "foryou" : this.shown() === id, small = this.narrow && !on && !list;
-      return Button.new(`tab-${id}`).h(26).pl(9).pr(counts[id] === undefined ? 9 : 6).gap(6).flex().min_w(0).when(id !== "prs", (e) => e.flex_none()).items_center().rounded(6).cursor_pointer().text_size(12).font_medium().bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { if (on) return; localStorage.setItem("tab", id); this.go({ tab: id }, cx); }).accessibility_label(label).when(Boolean(small), (e) => e.tooltip(label)).child(small ? icon(GLYPHS[id], 14, t.muted) : div().min_w(0).truncate().child(label)).when(counts[id] !== undefined, (e) => e.child(this.pill(counts[id], t)));
+      const on = id === "foryou" ? this.tab === id : list ? this.tab !== "foryou" : this.shown() === id, small = this.unnamed && !list, color = on ? t.foreground : t.muted;
+      return Button.new(`tab-${id}`).h(26).pl(8).pr(counts[id] === undefined ? 8 : 5).gap(5).flex().min_w(0).when(id !== "prs", (e) => e.flex_none()).items_center().rounded(6).cursor_pointer().text_size(12).font_medium().bg(on ? t.selected : t.background).text_color(color).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { if (on) return; localStorage.setItem("tab", id); this.go({ tab: id }, cx); }).accessibility_label(label).when(Boolean(small), (e) => e.tooltip(label)).child(icon(GLYPHS[list && id === "prs" ? "about" : id], 14, color)).when(!small, (e) => e.child(div().min_w(0).truncate().child(label))).when(counts[id] !== undefined, (e) => e.child(this.pill(counts[id], t)));
     }));
   }
 
   // The toggle named the tab it opened this copy in, since a pane isn't told its own id. Name it,
   // and give back what it has past its width of the half a split takes.
   fit(size, cx) {
-    const narrow = size.width / settings().zoom < NARROW;
-    if (narrow !== Boolean(this.narrow)) { this.narrow = narrow; cx.notify(); }
+    const width = size.width / settings().zoom, unnamed = width < NAMED, narrow = width < NARROW;
+    if (unnamed !== Boolean(this.unnamed) || narrow !== Boolean(this.narrow)) { Object.assign(this, { unnamed, narrow }); cx.notify(); }
     const tab = shared("origin.fit"), mine = tab && panes().find((p) => p.mod === MOD && p.tab === tab);
     if (!mine) return;
     setShared("origin.fit", null);
     run("pane.rename", { pane: mine.pane, name: "Origin" });
-    const spare = Math.round(size.width / settings().zoom - WIDTH);
+    const spare = Math.round(width - WIDTH);
     if (spare > 40) run("pane.resize", { direction: "right", pane: mine.pane, px: spare });
   }
 
