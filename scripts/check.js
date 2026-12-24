@@ -31,9 +31,9 @@ export const spaces = () => data.spaces, panes = () => data.panes, focused = () 
 export const settings = () => ({ dark: true, zoom: 1 }), shared = () => null;
 export const props = () => data.props, exec = () => new Promise(() => {});`);
   const { states } = await import(pathToFileURL(join(temp, "states.js")));
-  const names = Object.keys(states), GROUP = 4; // all of them don't fit in one frame's time
-  for (let at = 0; at < names.length; at += GROUP) {
-    const group = names.slice(at, at + GROUP);
+  const names = Object.keys(states), RUNS = Math.ceil(names.length / 4); // all of them don't fit in one frame's time
+  for (let run = 0; run < RUNS; run++) {
+    const group = names.filter((_, i) => i % RUNS === run); // neighbours are alike, so the slow ones are spread
     writeFileSync(join(temp, "main.js"), `import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import Origin from "./pane.js";
