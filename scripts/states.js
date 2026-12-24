@@ -47,7 +47,7 @@ export const states = {
   pruneNothing: (v) => { v.r = make(); v.ask = { r: v.r, kind: "prune", gone: [] }; },
   sync: (v) => { v.r = make(); v.ask = { r: v.r, kind: "sync" }; },
   syncFailed: (v) => { v.r = make(); v.ask = { r: v.r, kind: "sync", error: "No such remote" }; },
-  daftWorks: (v) => { v.tab = "worktrees"; v.r = make({ work: { by: v, text: "Syncing with GitHub" } }); },
+  daftWorks: (v) => { v.tab = "worktrees"; v.r = make({ work: { on: true, by: v, text: "Syncing with GitHub" } }); },
   daftSaid: (v) => { v.tab = "worktrees"; v.r = make({ work: { text: "1 worktree updated, 1 worktree failed", state: "fail", lines: [{ state: "pass", text: "main: updated" }, { state: "skip", text: "feat/search: has uncommitted changes" }, { state: "fail", text: "cannot delete 'feat/x'" }] } }); },
   issueStarted: (v) => { v.r = make({ trees: worktrees(tree("3-the-list-is-empty")) }); v.open = { kind: "issues", number: 3, item: issue }; v.detail = { ...issue, body: "", checks: [], comments: [] }; },
   notOnGitHub: (v) => { v.r = make({ repo: null, prs: [], issues: [], error: { title: "Not on GitHub", body: "No remote." } }); },

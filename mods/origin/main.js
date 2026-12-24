@@ -80,6 +80,13 @@ const AVATAR = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#
 const icon = (name, size, color) => svg(`mods/${MOD}/${name}.svg`).size(size).flex_none().text_color(color);
 const mono = () => settings().font_family ?? "JetBrains Mono";
 // By the background: settings().dark is the computer's appearance, and a light theme can be on in a dark one.
+// Herdr forgets a program when the pane that ran it closes, though the program goes on. So daft leaves what it
+// said in a folder of its own, by number, and the pane that is there when it's done reads it.
+const RUN = `d="\${TMPDIR:-/tmp}/origin-daft-$1"; shift; mkdir -m 700 "$d" || exit 1
+daft "$@" </dev/null >"$d/out" 2>"$d/err"; echo $? >"$d/now" && mv "$d/now" "$d/code"`;
+const SAID = `d="\${TMPDIR:-/tmp}/origin-daft-$1"
+until [ -f "$d/code" ]; do [ -d "$d" ] || { echo "error: What daft said was lost when the pane closed." >&2; exit 1; }; sleep 0.2; done
+cat "$d/out"; cat "$d/err" >&2; code=$(cat "$d/code"); rm "$d/out" "$d/err" "$d/code"; rmdir "$d"; exit "$code"`;
 const mainOf = (r) => r.repo?.defaultBranchRef?.name || r.facts.find((f) => f.is_default_branch)?.name || null;
 const ranked = (trees, rank) => trees.map((w) => [rank(w), w]).sort((a, b) => a[0] - b[0]).map(([, w]) => w);
 const red = (t) => (isDark(t.background) ? t.ansi9 : t.ansi1); // plain red is hard to read on black
@@ -127,7 +134,7 @@ export default class Origin extends View {
 
   // Herdr drops what a closed copy had running, so another copy must be free to start it again.
   async close() {
-    for (const r of this.repos.values()) { if (r.loading === this) r.loading = null; if (r.reading === this) { r.reading = null; r.treesNext = 0; } if (r.work?.by === this) r.work = null; }
+    for (const r of this.repos.values()) { if (r.loading === this) r.loading = null; if (r.reading === this) { r.reading = null; r.treesNext = 0; } if (r.work?.by === this) r.work.by = null; }
     if (this.inboxLoading === this) { this.inboxLoading = null; this.inboxAt = 0; }
     if (this.listing) this.projectsAt = 0;
   }
@@ -150,6 +157,7 @@ export default class Origin extends View {
     if ((this.all || r === null) && (this.projectsOn !== on || now - this.projectsAt > SLOW)) this.loadProjects(on, cx);
     if (r && !r.loading && now >= r.next) this.load(r, cx);
     if (r && !r.reading && now >= r.treesNext) this.readTrees(r, cx);
+    if (r?.work?.on && !r.work.by) { r.work.by = this; cx.spawn(async (cx) => { await this.finish(r); cx.notify(); }); } // the pane that started it closed
     if (!this.inboxLoading && now - this.inboxAt > (this.tab === "foryou" ? SLOW : HOOKS)) this.loadInbox(cx);
   }
 
@@ -432,25 +440,35 @@ export default class Origin extends View {
 
   // ---- daft's own commands, one at a time in a repository for all the panes that show it
 
-  idle(r) { return !this.busy && !r.work?.by; }
+  idle(r) { return !this.busy && !r.work?.on; }
 
   // `says`: what it's doing, what it did, and that it couldn't. `quiet`: when all went well there's nothing to tell.
-  daft(r, args, says, cx, { cwd = r.folder, quiet, after } = {}) {
+  // When it went well, `made` runs in any case, `after` only if this pane is still open.
+  daft(r, args, says, cx, { cwd = r.folder, quiet, made, after } = {}) {
     if (!this.idle(r)) return;
-    this.ask = null; r.work = { by: this, text: says[0] };
+    const id = String(Date.now());
+    this.ask = null; r.work = { on: true, by: this, id, text: says[0], says, quiet, made };
     cx.spawn(async (cx) => {
-      let work;
-      try {
-        const out = await exec("daft", args, { cwd, on: r.on, timeout: HOOKS }), { sum, lines } = daftSays(out);
-        work = { lines, state: lines.some((l) => l.state === "fail") ? "fail" : out.code ? "skip" : "pass", text: sum ?? says[out.code ? 2 : 1] };
-        if (out.code === 0) await after?.(cx);
-        if (r.folder) await this.relist(r);
-      } catch (e) { work = { lines: [{ state: "fail", text: String(e?.message ?? e) }], state: "fail", text: says[2] }; }
-      r.work = quiet && !work.lines.length ? null : work;
-      r.treesNext = this.projectsAt = 0;
+      const failed = await exec("sh", ["-c", RUN, "sh", id, ...args], { cwd, on: r.on, timeout: HOOKS }).then(() => null, (e) => (/No such file/.test(e?.message) ? `There's no folder ${cwd}` : e)); // sh is always there
+      if (await this.finish(r, failed)) after?.(cx);
       cx.notify();
     });
     cx.notify();
+  }
+  async finish(r, failed) {
+    const { id, says, quiet, made } = r.work;
+    let work, well = false;
+    try {
+      if (failed) throw failed;
+      const out = await exec("sh", ["-c", SAID, "sh", id], { on: r.on, timeout: HOOKS }), { sum, lines } = daftSays(out);
+      well = out.code === 0;
+      work = { lines, state: lines.some((l) => l.state === "fail") ? "fail" : well ? "pass" : "skip", text: sum ?? says[well ? 1 : 2] };
+    } catch (e) { work = { lines: [{ state: "fail", text: String(e?.message ?? e) }], state: "fail", text: says[2] }; }
+    if (well) made?.();
+    if (r.folder) await this.relist(r).catch(() => {});
+    r.work = quiet && !work.lines.length ? null : work;
+    r.treesNext = this.projectsAt = 0;
+    return well;
   }
   update(r, tree, cx) { this.daft(r, ["update", tree.branch], [`Updating ${tree.branch}`, `Updated ${tree.branch}`, `Couldn't update ${tree.branch}`], cx); }
 
@@ -490,16 +508,14 @@ export default class Origin extends View {
     if (!this.ask || !this.ready()) return;
     const { kind, r, tree, url } = this.ask, typed = this.field.value().trim(), base = mainOf(r), short = tree?.branch ?? tree?.path.split("/").pop();
     this.field.blur();
-    if (kind === "start") this.daft(r, ["start", "--", typed, ...(base ? [base] : [])], [`Making ${typed}`, `Made ${typed}`, `Couldn't make ${typed}`], cx, { quiet: true, after: async () => {
-      await this.relist(r);
-      const made = r.trees.find((w) => w.branch === typed);
-      if (made && this.r === r) this.openSpace(made);
+    if (kind === "start") this.daft(r, ["start", "--", typed, ...(base ? [base] : [])], [`Making ${typed}`, `Made ${typed}`, `Couldn't make ${typed}`], cx, { quiet: true, after: () => {
+      const tree = r.trees.find((w) => w.branch === typed);
+      if (tree && this.r === r) this.openSpace(tree);
     } });
     if (kind === "clone") {
       const into = this.into(), name = url.slice(url.lastIndexOf("/") + 1, -4), place = `${into === "/" ? "" : into}/${name}`;
       // The same record goes on as the clone's, so nothing it has loaded is asked again.
-      this.daft(r, ["clone", "--", url], [`Cloning ${name}`, `Cloned ${name}`, `Couldn't clone ${name}`], cx, { cwd: into, quiet: true, after: (cx) => {
-        r.folder = place; this.repos.set(JSON.stringify([r.on, place]), r);
+      this.daft(r, ["clone", "--", url], [`Cloning ${name}`, `Cloned ${name}`, `Couldn't clone ${name}`], cx, { cwd: into, quiet: true, made: () => { r.folder = place; this.repos.set(JSON.stringify([r.on, place]), r); }, after: (cx) => {
         for (const space of Object.keys(this.pins)) if (this.pins[space] === r.name) this.pins[space] = place;
         localStorage.setItem("pins", JSON.stringify(this.pins));
         if (this.r === r && !this.open) this.go({ tab: "worktrees" }, cx);
@@ -883,10 +899,10 @@ export default class Origin extends View {
 
   // What daft is doing in the repository, then what it said.
   workView(r, t) {
-    const { by, text, state, lines = [] } = r.work;
+    const { on, text, state, lines = [] } = r.work;
     return v_flex().id("origin-work").flex_none().px(16).py(9).gap(8).border_t(1).border_color(t.border)
-      .child(h_flex().min_h(26).gap(9).items_center().child(this.stateIcon(by ? "pending" : state, t, 15)).child(div().flex_1().min_w(0).font_medium().child(text))
-        .when(!by, (e) => e.child(this.iconButton("work-close", "x", "Close", t, (cx) => { r.work = null; cx.notify(); }))))
+      .child(h_flex().min_h(26).gap(9).items_center().child(this.stateIcon(on ? "pending" : state, t, 15)).child(div().flex_1().min_w(0).font_medium().child(text))
+        .when(!on, (e) => e.child(this.iconButton("work-close", "x", "Close", t, (cx) => { r.work = null; cx.notify(); }))))
       .when(lines.length > 0, (e) => e.child(v_flex().id("origin-said").max_h(190).overflow_y_scrollbar().pb(4).gap(6).children(lines.map((l) => h_flex().flex_none().gap(9).items_start().text_size(12)
         .child(div().pt(1).pl(1).flex_none().child(this.stateIcon(l.state, t, 13))).child(div().flex_1().min_w(0).text_color(l.state === "fail" ? red(t) : t.muted).child(l.text))))));
   }

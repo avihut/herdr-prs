@@ -62,6 +62,7 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 - A fork's branch can have the name of one of yours. Match worktrees only to pull requests from the repository itself.
 - `daft list` takes seconds in a large repository. Show git's list at once and add the facts when they come. Write `--columns=-pr` with the equals sign.
 - `daft sync` and `daft prune` have no dry run. `git remote prune origin --dry-run`, and the branches whose upstream git calls `[gone]`, say beforehand which branches they will look at. Set `LC_ALL=C`: git translates both.
+- Herdr forgets a program when the pane that ran it closes, and the program goes on. Have daft leave what it said in a folder, and let the pane that is open when it's done read it. Otherwise a sync ends unseen, or a second one starts on top of it.
 - `daft sync` exits with 1 when one worktree couldn't be updated. Read its lines, not its code.
 - `daft update` (1.28) says `[updated]` for a branch that has diverged too, and leaves it alone. Only when a branch moved do git's own indented lines follow.
 - `daft start` takes a branch and a base. Give both: in a bare root there's no current branch to start from.
