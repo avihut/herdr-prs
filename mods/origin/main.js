@@ -85,7 +85,10 @@ const mono = () => settings().font_family ?? "JetBrains Mono";
 const RUN = `d="\${TMPDIR:-/tmp}/origin-daft-$1"; shift; mkdir -m 700 "$d" || exit 1
 daft "$@" </dev/null >"$d/out" 2>"$d/err"; echo $? >"$d/now" && mv "$d/now" "$d/code"`;
 const SAID = `d="\${TMPDIR:-/tmp}/origin-daft-$1"
-until [ -f "$d/code" ]; do [ -d "$d" ] || { echo "error: What daft said was lost when the pane closed." >&2; exit 1; }; sleep 0.2; done
+while :; do # in a shared /tmp, a folder of someone else's isn't daft's
+  [ -O "$d" ] && [ ! -L "$d" ] || { echo "error: What daft said was lost when the pane closed." >&2; exit 1; }
+  [ -f "$d/code" ] && break; sleep 0.2
+done
 cat "$d/out"; cat "$d/err" >&2; code=$(cat "$d/code"); rm "$d/out" "$d/err" "$d/code"; rmdir "$d"; exit "$code"`;
 const mainOf = (r) => r.repo?.defaultBranchRef?.name || r.facts.find((f) => f.is_default_branch)?.name || null;
 const ranked = (trees, rank) => trees.map((w) => [rank(w), w]).sort((a, b) => a[0] - b[0]).map(([, w]) => w);
@@ -449,7 +452,7 @@ export default class Origin extends View {
     const id = String(Date.now());
     this.ask = null; r.work = { on: true, by: this, id, text: says[0], says, quiet, made };
     cx.spawn(async (cx) => {
-      const failed = await exec("sh", ["-c", RUN, "sh", id, ...args], { cwd, on: r.on, timeout: HOOKS }).then(() => null, (e) => (/No such file/.test(e?.message) ? `There's no folder ${cwd}` : e)); // sh is always there
+      const failed = await exec("sh", ["-c", RUN, "sh", id, ...args], { cwd, on: r.on, timeout: HOOKS }).then((out) => (out.code ? out.stderr.trim() || "Couldn't keep what daft said" : null), (e) => (/No such file/.test(e?.message) ? `There's no folder ${cwd}` : e)); // sh is always there
       if (await this.finish(r, failed)) after?.(cx);
       cx.notify();
     });
