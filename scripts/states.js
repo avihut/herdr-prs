@@ -35,7 +35,7 @@ export const states = {
   due: (v) => { v.r = make({ next: 0, treesNext: 0 }); v.inboxAt = 0; },
   knownFolder: (v) => { v.r = undefined; v.where = null; v.found.set(JSON.stringify(["/code/app/feat/login", null, null]), { folder: "/code/app" }); },
   list: (v) => { v.r = make({ closed: [{ ...login, number: 2, state: "MERGED", mergedAt: login.updatedAt, headRefName: "old/idea" }], showClosed: true }); v.notes = { 8: "daft isn't installed here." }; },
-  elsewhere: (v) => { v.r = make(); v.natural = make({ repo: null, folder: "/code/site" }); if (!v.elsewhere()) throw new Error("no way back to the space's repository"); v.home({ notify() {} }); if (v.r !== v.natural || v.elsewhere()) throw new Error("not back"); v.r = make(); },
+  wayBack: (v) => { v.r = make(); v.natural = make({ repo: null, folder: "/code/site" }); if (!v.elsewhere()) throw new Error("no way back to the space's repository"); v.home({ notify() {} }); if (v.r !== v.natural || v.elsewhere()) throw new Error("not back"); v.r = make(); },
   noPrs: (v) => { v.r = make({ prs: [] }); },
   noDaft: (v) => { v.r = make({ prs: [], trees: worktrees(porcelain), facts: [], daft: false }); },
   worktrees: (v) => { v.tab = "worktrees"; v.r = make({ showThere: true, facts: [...facts, { ...fact("no/worktree", { ahead: 10, behind: 408 }), kind: "branch" }], closed: [{ ...login, number: 2, state: "MERGED", mergedAt: login.updatedAt, headRefName: "old/idea" }, { ...login, number: 1, state: "CLOSED", closedAt: login.updatedAt, headRefName: "feat/search" }], trees: worktrees(porcelain, [...facts, { ...fact("sandbox", { ahead: null, behind: null, remote_ahead: null }), is_sandbox: true }]) }); },
