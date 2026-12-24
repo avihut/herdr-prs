@@ -758,7 +758,7 @@ export default class Origin extends View {
       .child(v_flex().id("origin-trees").flex_1().min_h(0).overflow_y_scrollbar().px(8).pb(6).gap(2)
         .when(Boolean(here), (e) => e.child(this.heading("This worktree", "", t)).child(this.treeRow(r, row(here), t, true)).child(gap()))
         .when(others.length > 0, (e) => e.child(this.heading(here ? "Other worktrees" : "Worktrees", others.length, t)).children(others.map((w) => this.treeRow(r, row(w), t, true))))
-        .when(rest.length > 0, (e) => e.child(gap()).child(this.heading("Branches without a worktree", rest.length, t)).children(rest.map((b) => this.treeRow(r, { branch: b.name }, t, true))))
+        .when(rest.length > 0, (e) => e.child(gap()).child(this.heading("Branches", rest.length, t)).children(rest.map((b) => this.treeRow(r, { branch: b.name }, t, true))))
         .when(there.length > 0, (e) => e
           .child(h_flex().id("origin-there").mt(6).h(34).px(8).gap(6).flex_none().items_center().border_t(1).border_color(t.border).cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { r.showThere = !r.showThere; cx.notify(); })
             .child(icon(r.showThere ? "chevron-down" : "chevron-right", 12, t.muted)).child(div().font_medium().child("Only on GitHub")).child(div().text_size(11).child(`${there.length}${r.branches.more ? "+" : ""}`)))
