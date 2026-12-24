@@ -7,15 +7,18 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const mods = resolve(import.meta.dirname, "../mods");
-function check(folder, what) {
+// `parts`: it can be checked in smaller parts, so when time runs out it isn't tried again but answers false.
+function check(folder, what, parts) {
   // Herdr gives the checker 30 seconds to start and a frame a time limit. A busy computer misses both.
   let r;
   for (let tries = 0; tries < 4; tries++) {
     r = spawnSync("herdr-app", ["check", folder], { encoding: "utf8" });
     if (r.status === 0 || !/^interrupted$|did not connect/m.test(r.stderr + r.stdout)) break;
+    if (parts) return false;
   }
   if (r.error || r.status !== 0) { console.error(`${what}: ${r.error?.message ?? (r.stderr || r.stdout).trim()}`); process.exitCode = 1; }
   else console.log(`${what}: ok`);
+  return true;
 }
 check(join(mods, "origin"), "origin");
 check(join(mods, "origin-toggle"), "origin-toggle");
@@ -34,6 +37,9 @@ export const props = () => data.props, exec = () => new Promise(() => {});`);
   const names = Object.keys(states), RUNS = Math.ceil(names.length / 4); // all of them don't fit in one frame's time
   for (let run = 0; run < RUNS; run++) {
     const group = names.filter((_, i) => i % RUNS === run); // neighbours are alike, so the slow ones are spread
+    if (!draw(group)) group.forEach((name) => draw([name]));
+  }
+  function draw(group) {
     writeFileSync(join(temp, "main.js"), `import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import Origin from "./pane.js";
@@ -49,6 +55,6 @@ export default class States extends Origin {
     }));
   }
 }`);
-    check(temp, group.join(", "));
+    return check(temp, group.join(", "), group.length > 1);
   }
 } finally { rmSync(temp, { recursive: true, force: true }); }
