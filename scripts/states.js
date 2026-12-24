@@ -23,7 +23,9 @@ const tree = (branch) => `worktree /code/app/${branch}\nHEAD 1\nbranch refs/head
 const porcelain = ["worktree /code/app\nbare", tree("main"), tree("feat/login"), tree("feat/search"), tree("old/idea"), "worktree /code/app/sandbox\nHEAD 1\ndetached"].join("\n\n");
 const facts = [fact("main"), fact("feat/login"), fact("feat/search", { unstaged: 13, remote_ahead: null, ahead: 0 }), fact("old/idea")];
 const repo = { nameWithOwner: "me/app", url: "https://github.com/me/app", defaultBranchRef: { name: "main" }, viewerPermission: "ADMIN", deleteBranchOnMerge: false, squashMergeAllowed: true, mergeCommitAllowed: true, rebaseMergeAllowed: true, issues: { totalCount: 101 } };
-const make = (more) => ({ folder: "/code/app", on: null, repo, prs: [login, failing, draft], closed: [], issues: [issue], trees: worktrees(porcelain, facts), facts, daft: true, expanded: new Set([8, 9]), all: new Set([8]), next: Infinity, slowAt: 0, treesNext: Infinity, listed: true, issuesListed: true, closedListed: true, ...more });
+const stand = (push, pull, more = false) => ({ push, pull, more }), local = (name, stands) => ({ name, stands, remote: name, date: "2026-01-01T00:00:00Z" });
+const known = { here: [local("main", stand(0, 2)), local("feat/login", stand(0, 0)), local("feat/search", { none: true }), local("old/idea", { gone: true }), local("no/worktree", stand(1, 3))], there: [{ name: "deps/parser", date: "2026-01-01T00:00:00Z" }, { name: "someone/else", date: "2026-01-01T00:00:00Z" }], more: false };
+const make = (more) => ({ folder: "/code/app", on: null, repo, prs: [login, failing, draft], closed: [], issues: [issue], trees: worktrees(porcelain, facts), facts, branches: known, daft: true, expanded: new Set([8, 9]), all: new Set([8]), next: Infinity, slowAt: 0, treesNext: Infinity, listed: true, issuesListed: true, closedListed: true, ...more });
 const read = (v, item, more) => { v.open = { kind: "prs", number: item.number, item }; v.detail = { ...item, body: "## Why\n\nBecause.", createdAt: item.updatedAt, changedFiles: 3, labels: issue.labels, comments: [{ author: null, createdAt: item.updatedAt, body: "Nice" }], reviews: [{ author: { login: "ana" }, state: "APPROVED", submittedAt: item.updatedAt, body: "Good" }], ...more }; };
 
 export const states = {
@@ -36,8 +38,15 @@ export const states = {
   elsewhere: (v) => { v.r = make(); v.natural = make({ repo: null, folder: "/code/site" }); if (!v.elsewhere()) throw new Error("no way back to the space's repository"); v.home({ notify() {} }); if (v.r !== v.natural || v.elsewhere()) throw new Error("not back"); v.r = make(); },
   noPrs: (v) => { v.r = make({ prs: [] }); },
   noDaft: (v) => { v.r = make({ prs: [], trees: worktrees(porcelain), facts: [], daft: false }); },
-  worktrees: (v) => { v.tab = "worktrees"; v.r = make({ facts: [], trees: worktrees(porcelain, [...facts.map((f) => (f.name === "main" ? { ...f, remote_behind: 2 } : f)), { ...fact("sandbox", { ahead: null, behind: null, remote_ahead: null }), is_sandbox: true }]) }); },
-  worktreesNarrow: (v) => { v.tab = "worktrees"; v.unnamed = v.narrow = true; v.r = make({ trees: worktrees(porcelain), facts: [], daft: false, treesRead: true }); },
+  worktrees: (v) => { v.tab = "worktrees"; v.r = make({ showThere: true, facts: [...facts, { ...fact("no/worktree", { ahead: 10, behind: 408 }), kind: "branch" }], closed: [{ ...login, number: 2, state: "MERGED", mergedAt: login.updatedAt, headRefName: "old/idea" }, { ...login, number: 1, state: "CLOSED", closedAt: login.updatedAt, headRefName: "feat/search" }], trees: worktrees(porcelain, [...facts, { ...fact("sandbox", { ahead: null, behind: null, remote_ahead: null }), is_sandbox: true }]) }); },
+  branchStates: (v) => {
+    const is = { same: stand(0, 0), push: stand(72, 0), pull: stand(0, 12), more: stand(0, 0, true), pullMore: stand(0, 12, true), both: stand(1, 4), none: { none: true }, gone: { gone: true }, differs: { differs: true }, unknown: null };
+    const files = { push: { staged: 13, unstaged: 10, untracked: 144, conflicted: 2 }, both: { operation: "rebase", conflicted: 1 }, same: { ahead: 0, behind: 0 }, none: { ahead: 215, behind: 1332, operation: "other" } };
+    v.tab = "worktrees"; v.r = make({ prs: [], trees: worktrees(Object.keys(is).map(tree).join("\n\n"), Object.keys(is).map((n) => fact(n, files[n]))), branches: { here: Object.entries(is).map(([n, s]) => local(n, s)), there: [], more: true } });
+  },
+  worktreesNarrow: (v) => { v.tab = "worktrees"; v.unnamed = v.narrow = true; v.r = make({ showThere: true }); },
+  branchesNoDaft: (v) => { v.tab = "worktrees"; v.r = make({ trees: worktrees(porcelain), facts: [], daft: false, treesRead: true }); },
+  branchesReading: (v) => { v.tab = "worktrees"; v.r = make({ trees: worktrees(porcelain), facts: [], branches: undefined, daft: undefined }); },
   loadingWorktrees: (v) => { v.tab = "worktrees"; v.r = make({ trees: [], facts: [], daft: undefined }); },
   newBranch: (v) => { v.tab = "worktrees"; v.r = make(); v.ask = { r: v.r, kind: "start" }; },
   clone: (v) => { v.r = make({ folder: null, name: "me/app", trees: [], facts: [] }); v.ask = { r: v.r, kind: "clone", home: "/me", url: "git@github.com:me/app.git" }; },

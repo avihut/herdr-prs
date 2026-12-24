@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, reviewers, conversation, absolute, unpictured, cut, isWeb, usualFolder, branchFor, daftSays } from "../mods/origin/lib.js";
+import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, reviewers, conversation, absolute, unpictured, cut, isWeb, usualFolder, branchFor, daftSays, branches, headsQuery, headsFrom } from "../mods/origin/lib.js";
 
 const run = (name, conclusion, startedAt = "2026-01-01T00:00:00Z", status = "COMPLETED") => ({ __typename: "CheckRun", name, conclusion, startedAt, status });
 
@@ -55,6 +55,31 @@ test("the bare root and every worktree are one repository", () => {
   assert.equal(treeOf("/code/app/mainly", trees), null);
   assert.equal(treeFor({ headRefName: "main", isCrossRepository: true }, trees), null);
   assert.equal(treeFor({ headRefName: "feat/login" }, trees).path, "/code/app/feat/login");
+});
+
+test("a worktree keeps its branch in the middle of a rebase", () => {
+  const list = "worktree /code/app/feat/login\nHEAD 1\ndetached\n\nworktree /code/app/v1\nHEAD 2\ndetached";
+  const known = [facts("feat/login", { path: "../feat/login", operation: "rebase" }), facts("v1", { path: "../v1", is_sandbox: true })];
+  assert.deepEqual(worktrees(list, known, "/code/app/main").map((w) => [w.branch, w.facts?.name]), [["feat/login", "feat/login"], [null, "v1"]]);
+  assert.deepEqual(worktrees(list, [facts("feat/login", { path: "feat/login" })], "/code/app").map((w) => w.branch), ["feat/login", null]);
+  assert.equal(worktrees(list, known).length, 2);
+});
+
+test("how each branch stands with GitHub", () => {
+  const row = (...cells) => cells.join("\t"), day = "2026-12-01T00:00:00Z", follows = (name, track = "", oid = "1") => row(`refs/heads/${name}`, oid, "origin", `refs/heads/${name}`, track, day);
+  const refs = [follows("same"), follows("mine", "ahead 2"), follows("behind", "behind 3"), follows("both", "ahead 1, behind 4"), follows("moved"), follows("cut"), follows("pruned", "gone"),
+    row("refs/heads/new", "1", "", "", "", day), row("refs/heads/pushed", "1", "", "", "", day), row("refs/heads/other", "2", "", "", "", day), row("refs/heads/pr", "1", "origin", "refs/pull/4/head", "", day), row("refs/heads/fork", "1", "ana", "refs/heads/fork", "ahead 1", day),
+    ...["HEAD", "same", "mine", "behind", "both", "moved", "cut", "pushed", "other", "old"].map((name) => row(`refs/remotes/origin/${name}`, "1", "", "", "", day)), ""].join("\n");
+  const on = (...names) => names.map((name) => ({ name, target: { oid: "1", committedDate: day } }));
+  const heads = headsFrom({ refs: { totalCount: 9, nodes: [...on("same", "mine", "behind", "both", "pushed", "other"), { name: "fresh", target: { oid: "8", committedDate: "2026-12-02T00:00:00Z" } }, ...on("late")] }, b0: { name: "moved", target: { oid: "9", committedDate: day } }, b1: null });
+  const at = (push, pull, more = false) => ({ push, pull, more }), found = branches(refs, heads);
+  assert.deepEqual(Object.fromEntries(found.here.map((b) => [b.name, b.stands])), { same: at(0, 0), mine: at(2, 0), behind: at(0, 3), both: at(1, 4), moved: at(0, 0, true), cut: { gone: true }, pruned: { gone: true }, new: { none: true }, pushed: at(0, 0), other: { differs: true }, pr: null, fork: at(1, 0) });
+  assert.deepEqual(found.there.map((b) => b.name), ["fresh", "late"]); // the newest first
+  assert.equal(found.more, false);
+  const last = branches(refs, null); // GitHub can't say: as of the last fetch
+  assert.deepEqual([last.here.find((b) => b.name === "cut").stands, last.here.find((b) => b.name === "moved").stands, last.there.map((b) => b.name)], [at(0, 0), at(0, 0), ["old"]]);
+  assert.match(headsQuery({ owner: "me", name: "app" }, ['a"b']), /b0:ref\(qualifiedName:"refs\/heads\/a\\"b"\)/);
+  assert.deepEqual(branches("", null), { here: [], there: [], more: false });
 });
 
 test("a worktree with work in it is kept", () => {

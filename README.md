@@ -5,8 +5,12 @@
 A [Herdr](https://herdr.dev) pane for what's on GitHub beside what's in your terminals: the pull requests of the repository you're working in with their checks and worktrees, its issues, and what waits for you. It's built for [daft](https://github.com/avihut/daft), where a repository is a folder of worktrees: every worktree shows the same list, and so does the repository's root folder, which isn't a checkout itself.
 
 - **Pull requests.** The one for the worktree you're in comes first. Each has its labels. Click one to see its checks, failures on top, each with its time and a link to its log.
-- **Worktrees without a PR** are listed below them, with uncommitted files, commits ahead and behind, and the spaces open in each. Click a space's avatar to go there.
-- **Worktrees** has all of them, the default branch's too, and what [daft](https://github.com/avihut/daft) does with them: start a branch, update a worktree or all of them, remove one, **Prune** the branches that were merged and deleted on GitHub, and **Sync**, which prunes and then updates the rest. Prune and Sync show which branches are gone from GitHub, and the spaces open in them, before they do anything. Afterwards the pane says what daft did, and what it left alone and why.
+- **Worktrees without a PR** are listed below them, with where each one stands and the spaces open in it. Click a space's avatar to go there.
+- **Branches** keeps the ones with a worktree here, the others here, and the ones only on GitHub apart. Each shows where it stands in three columns, with the signs of `daft list`:
+  - **Files** in its worktree: `+` staged, `-` changed, `?` new, `!` in conflict.
+  - **GitHub**: `⇡` commits to push, `⇣` commits to pull, never pushed, or deleted there. It asks GitHub what's there now, so it's right even if you haven't fetched. Click the `⇣` to pull.
+  - **The default branch**: how many commits it's ahead and behind.
+- **[daft](https://github.com/avihut/daft)'s commands** are there too: start a branch, open one in a worktree, update a worktree or all of them, remove one, **Prune** the branches that were merged and deleted on GitHub, and **Sync**, which prunes and then updates the rest. Prune and Sync show which branches are gone from GitHub, and the spaces open in them, before they do anything. Afterwards the pane says what daft did, and what it left alone and why.
 - **Start a branch** on an issue makes a worktree for it, on a branch named after it like `12-the-list-is-empty`, and opens a space there.
 - **Clone**, on a repository that's only on GitHub, puts it beside your others with `daft clone`. You can change the folder first.
 - **View details** shows a pull request without leaving the pane: whether it can be merged and why not, who it's assigned to, its reviewers and their verdicts, the description, and the whole conversation with the comments on the code.
@@ -20,7 +24,7 @@ A [Herdr](https://herdr.dev) pane for what's on GitHub beside what's in your ter
 
 ## Install
 
-You need the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`. [daft](https://github.com/avihut/daft) is optional: without it the worktrees are listed by name only, and the buttons that need daft aren't shown.
+You need the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`. [daft](https://github.com/avihut/daft) is optional: without it a branch only shows how it stands with GitHub, and the buttons that need daft aren't shown.
 
 ```sh
 git clone https://github.com/avihut/herdr-prs && cd herdr-prs
@@ -48,7 +52,7 @@ It has no server and keeps no token. It runs these programs on the machine the s
 | | When | Commands |
 | --- | --- | --- |
 | Reads | while the pane is on screen | `gh repo view`, `gh pr list`, `gh issue list`, `gh pr view`, `gh issue view`, `gh api graphql`, `gh api notifications`, `git rev-parse`, `gh config get`, `git remote get-url`, `git remote prune --dry-run`, `git for-each-ref`, `git worktree list`, `daft list`, `daft repo list`, `daft --version` |
-| Works on one worktree | when you click **Open in a worktree** or its update button | `daft go pr:<number>`, `daft update <branch>` |
+| Works on one worktree | when you click **Open in a worktree** or a `⇣` | `daft go pr:<number>`, `daft go <branch>`, `git fetch origin <branch>`, `daft update <branch>` |
 | Writes | only after you confirm | `gh pr merge`, `gh pr edit --base`, `gh pr ready`, `daft clone`, `daft start`, `daft remove --local`, `daft update --all`, `daft prune`, `daft sync` |
 
 - A merge is pinned to the commit you were shown. If someone pushed since, GitHub refuses it.

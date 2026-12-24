@@ -8,7 +8,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "gpui-base";
 import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, home, openOverlay, closeOverlay } from "herdr";
-import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, login, reviewers, conversation, ABOUT, aboutOf, absolute, unpictured, cut, isWeb, usualFolder, branchFor, daftSays } from "./lib.js";
+import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, login, reviewers, conversation, ABOUT, aboutOf, absolute, unpictured, cut, isWeb, usualFolder, branchFor, daftSays, branches, REFS, headsQuery, headsFrom } from "./lib.js";
 
 const MOD = "origin", WIDTH = 552;
 const LIMIT = 50; // rows asked of each list
@@ -23,8 +23,8 @@ const READ = { prs: `${OPEN},body,createdAt,changedFiles,comments,reviews,review
 // Comments on the code, which gh pr view doesn't have. shortcut: the first 100 threads and 50 comments in each, page when that's too few
 const THREADS = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{id isResolved isOutdated path line originalLine comments(first:50){nodes{author{login} body createdAt pullRequestReview{id}}}}}}}}";
 const THREAD = "[.data.repository.pullRequest.reviewThreads.nodes[]|{id,resolved:.isResolved,outdated:.isOutdated,path,line:(.line//.originalLine),comments:[.comments.nodes[]|{author,body,createdAt,review:.pullRequestReview.id}]}]";
-const NAMES = { prs: "Pull requests", worktrees: "Worktrees", issues: "Issues", about: "About", foryou: "For you" };
-const GLYPHS = { prs: "pr", worktrees: "worktree", issues: "issue", about: "repo", foryou: "user" };
+const NAMES = { prs: "Pull requests", worktrees: "Branches", issues: "Issues", about: "About", foryou: "For you" };
+const GLYPHS = { prs: "pr", worktrees: "branch", issues: "issue", about: "repo", foryou: "user" };
 const NAMED = 540, NARROW = 450; // under these widths the tabs have no room for their names, and the buttons over the worktrees little for a margin
 const REVIEW = { APPROVED: ["Approved", "ansi2"], CHANGES_REQUESTED: ["Changes requested", "ansi1"], REVIEW_REQUIRED: ["Review required", "muted"] };
 // A reviewer's verdict: icon, color, words.
@@ -272,15 +272,22 @@ export default class Origin extends View {
       try {
         r.daft ||= await this.call(r.on, "daft", ["--version"]).then(() => true, (e) => !e.missing);
         if (!r.folder) return;
-        await this.relist(r); cx.notify();
-        if (!r.daft) return; // the worktrees, not their facts
-        r.facts = JSON.parse(await this.call(r.on, "daft", ["list", "--columns=-pr", "--format", "json"], { cwd: r.folder, timeout: 60000 }));
-        await this.relist(r);
+        await Promise.all([this.relist(r), this.readBranches(r, r.heads ?? null)]); cx.notify();
+        const facts = async () => { r.facts = JSON.parse(await this.call(r.on, "daft", ["list", "-b", "--columns=-pr", "--format", "json"], { cwd: r.folder, timeout: 60000 })); await this.relist(r); };
+        await Promise.all([r.daft && facts(), this.readHeads(r).then((heads) => this.readBranches(r, heads))]);
       } catch {} // it's asked again
       finally { r.reading = null; r.treesRead = true; if (r.treesNext === Infinity) r.treesNext = Date.now() + Math.max(30000, 10 * (Date.now() - from)); cx.notify(); }
     });
   }
-  async relist(r) { r.trees = worktrees(await this.call(r.on, "git", ["worktree", "list", "--porcelain"], { cwd: r.folder }), r.facts); }
+  async relist(r) { r.trees = worktrees(await this.call(r.on, "git", ["worktree", "list", "--porcelain"], { cwd: r.folder }), r.facts, r.folder); }
+  async readBranches(r, heads) { r.heads = heads; r.branches = branches(await this.call(r.on, "git", REFS, { cwd: r.folder }), heads); }
+  // What GitHub has right now, so a branch's state isn't as old as the last fetch. Asks about origin: `gh repo view` can mean a fork's parent.
+  async readHeads(r) {
+    try {
+      const repo = githubRepo((await this.call(r.on, "git", ["remote", "get-url", "origin"], { cwd: r.folder })).trim());
+      return repo && headsFrom((await this.gh(r, ["api", "graphql", "-f", `query=${headsQuery(repo, r.branches.here.map((b) => b.remote).filter(Boolean))}`])).data.repository);
+    } catch { return null; }
+  }
 
   loadProjects(on, cx) {
     if (this.projectsOn !== on) {
@@ -449,13 +456,13 @@ export default class Origin extends View {
   idle(r) { return !this.busy && !r.work?.on; }
 
   // `says`: what it's doing, what it did, and that it couldn't. `quiet`: when all went well there's nothing to tell.
-  // When it went well, `made` runs in any case, `after` only if this pane is still open.
-  daft(r, args, says, cx, { cwd = r.folder, quiet, made, after } = {}) {
+  // When it went well, `made` runs in any case, `after` only if this pane is still open. `first` has to work before daft starts.
+  daft(r, args, says, cx, { cwd = r.folder, quiet, first, made, after } = {}) {
     if (!this.idle(r)) return;
     const id = String(Date.now());
     this.ask = null; r.work = { on: true, by: this, id, text: says[0], says, quiet, made };
     cx.spawn(async (cx) => {
-      const failed = await exec("sh", ["-c", RUN, "sh", id, ...args], { cwd, on: r.on, timeout: HOOKS }).then((out) => (out.code ? out.stderr.trim() || "Couldn't keep what daft said" : null), (e) => (/No such file/.test(e?.message) ? `There's no folder ${cwd}` : e)); // sh is always there
+      const failed = await Promise.resolve(first?.()).then(() => exec("sh", ["-c", RUN, "sh", id, ...args], { cwd, on: r.on, timeout: HOOKS })).then((out) => (out.code ? out.stderr.trim() || "Couldn't keep what daft said" : null), (e) => (/No such file/.test(e?.message) ? `There's no folder ${cwd}` : e)); // sh is always there
       if (await this.finish(r, failed)) after?.(cx);
       cx.notify();
     });
@@ -477,6 +484,13 @@ export default class Origin extends View {
     return well;
   }
   update(r, tree, cx) { this.daft(r, ["update", tree.branch], [`Updating ${tree.branch}`, `Updated ${tree.branch}`, `Couldn't update ${tree.branch}`], cx); }
+
+  // Makes the worktree of a branch that has none and opens a space in it. daft doesn't find a branch that wasn't fetched.
+  checkOut(r, branch, there, cx) {
+    this.daft(r, ["go", "--", branch], [`Making a worktree for ${branch}`, "Made its worktree", `Couldn't make a worktree for ${branch}`], cx, { quiet: true,
+      first: there ? () => this.call(r.on, "git", ["fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: r.folder, timeout: 120000 }) : undefined,
+      after: () => { const tree = r.trees.find((w) => w.branch === branch); if (tree && this.r === r) this.openSpace(tree); } });
+  }
 
   // Fills the question's field and moves the keyboard there: now, and once it has been drawn.
   type(text, cx) { this.field.set_value(text); this.field.focus(); cx.timer.after(150, () => { if (this.ask) this.field.focus(); }); }
@@ -674,41 +688,79 @@ export default class Origin extends View {
           .children(this.next(r, pr, t, (cx, confirm) => this.pick("prs", pr, cx, confirm)))))));
   }
 
-  // `own`: in the list of worktrees, where it can be updated and removed too.
-  treeRow(r, tree, t, own) {
-    const f = tree.facts, files = uncommitted(tree), main = Boolean(tree.branch) && tree.branch === mainOf(r), pushed = f?.remote_ahead === 0, idle = this.idle(r);
-    const past = main ? null : r.closed.find((pr) => treeFor(pr, [tree])), open = r.prs.find((pr) => treeFor(pr, [tree]));
-    const facts = [
-      main ? "Default branch" : f?.is_sandbox ? "Throwaway" : null,
-      open ? div().id(`wt-pr-${open.number}`).cursor_pointer().text_color(t.foreground).hover((s) => s.underline()).tooltip(open.title).accessibility_label(`Read pull request ${open.number}`).on_click((_e, cx) => this.pick("prs", open, cx)).child(`#${open.number}`) : null,
-      files ? div().text_color(t.ansi3).child(`${plural(files, "file")} uncommitted`) : null,
-      f && (f.ahead || f.behind) ? `${f.ahead ? `${f.ahead} ahead` : "No commits yet"}${f.behind ? `, ${f.behind} behind` : ""}` : null,
-      past ? `${past.mergedAt ? "Merged" : "Closed"} #${past.number}` : pushed ? "Pushed" : f?.remote_ahead ? `${f.remote_ahead} not pushed` : null,
-      f?.remote_behind ? `${f.remote_behind} to pull` : null,
-      f?.last_commit_age ?? null,
-    ].filter(Boolean);
-    const create = r.repo && pushed && f.ahead > 0 && !open && !past?.mergedAt;
-    return h_flex().id(`wt-${tree.path}`).flex_none().flex_wrap().px(8).py(7).gap(10).items_center()
-      .child(h_flex().flex_1().min_w(own ? 150 : 170).gap(10).items_start().child(div().pt(1).flex_none().child(icon("branch", 15, t.muted)))
-        .child(v_flex().flex_1().min_w(0).gap(3).child(div().font_family(mono()).text_size(12).child(tree.branch ?? tree.path.split("/").pop()))
-          .child(h_flex().flex_wrap().gap(8).text_size(11.5).text_color(t.muted).children(f || r.daft === false || r.treesRead ? facts : [...facts, this.bar(150, t, 8).mt(4)]))))
-      .child(h_flex().flex_none().gap(6).when(create, (e) => e.child(this.button(`create-${tree.path}`, "Create PR", t, { onClick: (cx) => cx.open_url(compareUrl(r.repo, tree.branch)) }))).children(this.chips(tree, `wt-${tree.path}`, t))
-        .when(Boolean(own && r.daft), (e) => e
-          .child(tree.branch && typeof f?.remote_ahead === "number" ? this.iconButton(`update-${tree.path}`, "pull", `Update ${tree.branch} from GitHub`, t, (cx) => this.update(r, tree, cx), { off: !idle }) : div().size(26))
-          .child(main ? div().size(26) : this.iconButton(`remove-${tree.path}`, "trash", files ? `${plural(files, "file")} uncommitted, so it can't be removed` : "Remove this worktree", t, (cx) => this.question(r, "remove", cx, { tree }), { off: !idle || files }))));
+  // ---- branches: the ones with a worktree here, the others here, and the ones only on GitHub
+
+  // Where a branch stands, in three columns with daft's own signs. Each is null when it can't be told, a check when there's nothing.
+  standing(r, { branch, tree }, t) {
+    const f = tree ? tree.facts : r.facts.find((f) => f.kind === "branch" && f.name === branch), gh = branch ? r.branches?.here.find((b) => b.name === branch)?.stands : null, main = mainOf(r), waiting = (known) => (known || r.treesRead ? null : this.bar(34, t, 8));
+    const sign = (said, color) => div().flex_none().font_family(mono()).text_color(color).child(said), even = () => icon("check", 12, t.muted);
+    const cell = (id, width, says, parts) => div().id(`${id}-${tree?.path ?? branch}`).w(width).flex_none().h(18).flex().items_center().gap(this.narrow ? 4 : 6).overflow_hidden().when(Boolean(says), (e) => e.tooltip(says).accessibility_label(says)).children(parts);
+    const kinds = f && tree ? [[f.conflicted, "!", red(t), "in conflict"], [f.staged, "+", t.ansi2, "staged"], [f.unstaged, "-", red(t), "changed"], [f.untracked, "?", t.muted, "new"]].filter(([n]) => n) : [];
+    // A number that doesn't fit is said shorter: a cut one is another number.
+    const few = (n) => (n > (this.narrow ? 999 : 9999) ? `${Math.floor(n / 1000)}k` : n), full = kinds.map(([n, mark]) => mark + n).join(" ").length > (this.narrow ? 7 : 15);
+    const pull = gh?.pull || gh?.more, news = gh?.more ? (gh.pull ? `more than ${plural(gh.pull, "commit")}` : "new commits") : plural(gh?.pull, "commit"), [files, github, base] = this.widths();
+    const stand = !gh ? [null, [waiting(r.branches)].filter(Boolean)] : gh.none ? ["It was never pushed to GitHub", ["Never pushed"]] : gh.gone ? ["GitHub doesn't have it any more", ["Deleted"]] : gh.differs ? ["GitHub has a branch of this name with other commits, and neither follows the other", [sign("Differs", t.ansi3)]]
+      : !gh.push && !pull ? ["The same as on GitHub", [even()]]
+        : [[gh.push && `${plural(gh.push, "commit")} to push`, pull && `${news} on GitHub to pull`].filter(Boolean).join(", "), [...(gh.push ? [sign(`⇡${few(gh.push)}`, pull ? t.ansi3 : t.ansi2)] : []), ...(pull ? [this.pullSign(r, tree, gh.pull ? `⇣${few(gh.pull)}${gh.more ? "+" : ""}` : "⇣new", gh, news, t)] : [])]];
+    return h_flex().flex_none().gap(8).items_center().text_size(11.5).text_color(t.muted)
+      .when(r.daft !== false, (e) => e.child(cell("files", files, kinds.length ? kinds.map(([n, , , word]) => `${n} ${word}`).join(", ") : f && tree ? "No uncommitted files" : null, !tree ? [] : !f ? [waiting()].filter(Boolean) : full ? [div().text_color(red(t)).child(plural(few(uncommitted(tree)), "file"))] : kinds.length ? kinds.map(([n, mark, color]) => sign(`${mark}${n}`, color)) : [even()])))
+      .child(cell("github", github, ...stand))
+      .when(r.daft !== false, (e) => e.child(!f ? cell("base", base, null, [waiting(!tree && r.facts.length)].filter(Boolean)) : branch === main || f.ahead === null ? cell("base", base, null, [])
+        : cell("base", base, f.ahead || f.behind ? [f.ahead && `${plural(f.ahead, "commit")} that ${main} doesn't have`, f.behind && `${f.behind} behind it`].filter(Boolean).join(", ") : `The same as ${main}`, f.ahead || f.behind ? [f.ahead && `+${few(f.ahead)}`, f.behind && `-${few(f.behind)}`].filter(Boolean).map((said) => sign(said, t.muted)) : [even()])));
+  }
+  // What there is to pull is the button that pulls it, where daft can: it leaves a branch alone that has commits of its own.
+  pullSign(r, tree, said, gh, news, t) {
+    const can = Boolean(tree?.branch && r.daft && !gh.push && !uncommitted(tree) && this.idle(r));
+    return !can ? div().flex_none().font_family(mono()).text_color(gh.push ? t.ansi3 : t.foreground).child(said)
+      : Button.new(`pull-${tree.path}`).h(18).px(6).flex().flex_none().items_center().rounded(5).border_1().border_color(t.border).font_family(mono()).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(`Pull ${news}`).accessibility_label(`Pull ${news} into ${tree.branch}`)
+        .on_click((_e, cx) => { cx.stop_propagation(); this.update(r, tree, cx); }).child(said);
+  }
+  widths() { return this.narrow ? [54, 74, 62] : [108, 88, 80]; }
+  columnNames(r, t) {
+    const [files, github, base] = this.widths(), name = (width, said) => div().w(width).flex_none().truncate().child(said);
+    return h_flex().flex_none().h(22).pl(33).gap(8).items_center().text_size(11).text_color(t.muted).when(r.daft !== false, (e) => e.child(name(files, "Files"))).child(name(github, "GitHub")).when(r.daft !== false, (e) => e.child(name(base, mainOf(r) ?? "Base")));
+  }
+  prLink(pr, id, t, how = pr.state) { return h_flex().id(id).flex_none().gap(4).items_center().cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground)).tooltip(`${how}: ${pr.title}`).accessibility_label(`Read pull request ${pr.number}, ${how.toLowerCase()}`).on_click((_e, cx) => { cx.stop_propagation(); this.pick("prs", pr, cx); }).child(icon(pr.mergedAt ? "merged" : pr.closedAt ? "circle-x" : "pr", 12, pr.mergedAt ? t.ansi5 : pr.closedAt ? red(t) : t.ansi2)).child(`#${pr.number}`); }
+
+  // A branch here: `tree` is its worktree, if it has one. `own`: in the list of branches, where a worktree can be removed too.
+  treeRow(r, { branch, tree }, t, own) {
+    const f = tree?.facts, key = tree?.path ?? branch, name = branch ?? tree.path.split("/").pop(), files = uncommitted(tree), main = Boolean(branch) && branch === mainOf(r), idle = this.idle(r);
+    const mine = [{ branch }], open = branch && r.prs.find((pr) => treeFor(pr, mine)), past = main || !branch ? null : r.closed.find((pr) => treeFor(pr, mine));
+    const age = f?.last_commit_age ?? r.facts.find((f) => f.kind === "branch" && f.name === branch)?.last_commit_age, stands = r.branches?.here.find((b) => b.name === branch)?.stands;
+    const create = tree && r.repo && !main && stands && !stands.none && !stands.gone && !stands.differs && !stands.push && f?.ahead > 0 && !open && !past?.mergedAt;
+    const tail = [f?.operation ? div().flex_none().text_color(t.ansi3).child({ rebase: "Rebasing", merge: "Merging", "cherry-pick": "Picking", revert: "Reverting", bisect: "Bisecting" }[f.operation] ?? f.operation) : null,
+      open ? this.prLink(open, `pr-${key}`, t, "Open") : past ? this.prLink(past, `pr-${key}`, t, past.mergedAt ? "Merged" : "Closed") : null, main ? "Default" : f?.is_sandbox ? "Sandbox" : null, this.narrow ? null : age].filter(Boolean);
+    return v_flex().id(`wt-${key}`).flex_none().px(8).py(4)
+      .child(h_flex().h(26).gap(10).items_center().child(icon(tree ? "worktree" : "branch", 15, t.muted)).child(div().id(`name-${key}`).flex_1().min_w(0).truncate().font_family(mono()).text_size(12).tooltip(tree?.path ?? name).child(name))
+        .child(h_flex().flex_none().gap(6).when(Boolean(create), (e) => e.child(this.button(`create-${key}`, "Create PR", t, { onClick: (cx) => cx.open_url(compareUrl(r.repo, branch)) })))
+          .children(tree ? this.chips(tree, `wt-${key}`, t) : r.daft ? [this.button(`out-${key}`, "Open in a worktree", t, { disabled: !idle, onClick: (cx) => this.checkOut(r, branch, false, cx) })] : [])
+          .when(Boolean(own && tree && r.daft), (e) => e.child(main ? div().size(26) : this.iconButton(`remove-${key}`, "trash", files ? `${plural(files, "file")} uncommitted, so it can't be removed` : "Remove this worktree", t, (cx) => this.question(r, "remove", cx, { tree }), { off: !idle || files })))))
+      .child(h_flex().pl(25).gap(8).items_center().overflow_hidden().child(this.standing(r, { branch, tree }, t)).child(h_flex().flex_1().min_w(0).gap(8).overflow_hidden().text_size(11.5).text_color(t.muted).children(tail)));
+  }
+  thereRow(r, { name, date }, t) {
+    const open = r.prs.find((pr) => treeFor(pr, [{ branch: name }]));
+    return h_flex().id(`there-${name}`).flex_none().h(38).px(8).gap(10).items_center().child(icon("cloud", 15, t.muted)).child(div().id(`name-${name}`).flex_1().min_w(0).truncate().font_family(mono()).text_size(12).tooltip(name).child(name))
+      .child(h_flex().flex_none().gap(8).text_size(11.5).text_color(t.muted).children([open ? this.prLink(open, `pr-there-${name}`, t, "Open") : null, date ? ago(date) : null].filter(Boolean)))
+      .when(Boolean(r.daft), (e) => e.child(this.button(`out-${name}`, this.narrow ? "Open" : "Open in a worktree", t, { disabled: !this.idle(r), onClick: (cx) => this.checkOut(r, name, true, cx) })));
   }
 
-  // Every worktree of the repository, and what daft does with all of them.
+  // Every branch of the repository, and what daft does with all of them.
   treeList(r, t) {
-    const here = treeOf(this.cwd, r.trees), main = mainOf(r), idle = this.idle(r);
-    const others = ranked(r.trees.filter((w) => w !== here), (w) => (w.branch && w.branch === main ? 0 : this.spacesOn(w).length ? 1 : 2));
-    const action = (kind, label) => this.button(`daft-${kind}`, label, t, { disabled: !idle, onClick: (cx) => this.question(r, kind, cx) });
+    const here = treeOf(this.cwd, r.trees), main = mainOf(r), idle = this.idle(r), row = (tree) => ({ tree, branch: tree.branch }), taken = new Set(r.trees.map((w) => w.branch));
+    const others = ranked(r.trees.filter((w) => w !== here), (w) => (w.branch && w.branch === main ? 0 : this.spacesOn(w).length ? 1 : 2)), rest = r.branches?.here.filter((b) => !taken.has(b.name)) ?? [], there = r.branches?.there ?? [];
+    const action = (kind, label) => this.button(`daft-${kind}`, label, t, { disabled: !idle, onClick: (cx) => this.question(r, kind, cx) }), gap = () => div().h(8).flex_none();
     return v_flex().flex_1().min_h(0)
       .when(Boolean(r.daft), (e) => e.child(h_flex().flex_none().flex_wrap().px(this.narrow ? 8 : 16).pt(12).pb(6).gap(6).items_center().child(action("start", "New branch")).child(div().flex_1()).child(action("update", "Update all")).child(action("prune", "Prune")).child(action("sync", "Sync"))))
-      .child(v_flex().id("origin-trees").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6).gap(2)
-        .when(Boolean(here), (e) => e.child(this.heading("This worktree", "", t)).child(this.treeRow(r, here, t, true)).child(div().h(8).flex_none()))
-        .when(others.length > 0, (e) => e.when(Boolean(here), (e) => e.child(this.heading("Others", others.length, t))).children(others.map((w) => this.treeRow(r, w, t, true))))
-        .when(!r.trees.length, (e) => e.child(r.treesRead ? div().p(8).text_color(t.muted).child("No worktrees") : this.waiting("worktrees", t))));
+      .when(r.trees.length > 0, (e) => e.child(div().flex_none().px(8).pt(2).border_b(1).border_color(t.border).child(this.columnNames(r, t))))
+      .child(v_flex().id("origin-trees").flex_1().min_h(0).overflow_y_scrollbar().px(8).pb(6).gap(2)
+        .when(Boolean(here), (e) => e.child(this.heading("This worktree", "", t)).child(this.treeRow(r, row(here), t, true)).child(gap()))
+        .when(others.length > 0, (e) => e.child(this.heading(here ? "Other worktrees" : "Worktrees", others.length, t)).children(others.map((w) => this.treeRow(r, row(w), t, true))))
+        .when(rest.length > 0, (e) => e.child(gap()).child(this.heading("Branches without a worktree", rest.length, t)).children(rest.map((b) => this.treeRow(r, { branch: b.name }, t, true))))
+        .when(there.length > 0, (e) => e
+          .child(h_flex().id("origin-there").mt(6).h(34).px(8).gap(6).flex_none().items_center().border_t(1).border_color(t.border).cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { r.showThere = !r.showThere; cx.notify(); })
+            .child(icon(r.showThere ? "chevron-down" : "chevron-right", 12, t.muted)).child(div().font_medium().child("Only on GitHub")).child(div().text_size(11).child(`${there.length}${r.branches.more ? "+" : ""}`)))
+          .children(r.showThere ? there.map((b) => this.thereRow(r, b, t)) : []))
+        .when(!r.trees.length && !rest.length, (e) => e.child(r.treesRead ? div().p(8).text_color(t.muted).child("No branches") : this.waiting("branches", t))));
   }
 
   prList(r, t) {
@@ -727,7 +779,7 @@ export default class Origin extends View {
         ...(failing ? [div().text_color(red(t)).child(`${failing} failing`)] : []), ...(running ? [div().text_color(t.working).child(`${running} running`)] : [])])).children(others.map((pr) => this.prRow(r, pr, t))))
       .when(loading, (e) => e.child(this.waiting("pull requests", t)))
       .when(!loading && !r.error && !r.prs.length, (e) => e.child(h_flex().h(40).px(8).gap(10).flex_none().items_center().text_color(t.muted).child(icon("pr", 15, t.muted)).child("No open pull requests")))
-      .when(trees.length > 0, (e) => e.child(div().h(6).flex_none()).child(this.heading("Worktrees without a PR", trees.length, t)).children(trees.map((w) => this.treeRow(r, w, t))))
+      .when(trees.length > 0, (e) => e.child(div().h(6).flex_none()).child(this.heading("Worktrees without a PR", trees.length, t)).child(this.columnNames(r, t)).children(trees.map((w) => this.treeRow(r, { tree: w, branch: w.branch }, t))))
       .when(r.closed.length > 0 || (r.listed && !r.closedListed && !r.error), (e) => e
         .child(h_flex().id("origin-closed").mt(6).h(34).px(8).gap(6).flex_none().items_center().border_t(1).border_color(t.border).cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { r.showClosed = !r.showClosed; cx.notify(); })
@@ -1051,7 +1103,7 @@ export default class Origin extends View {
   tabs(t) {
     const r = this.r, list = this.all || r === null, issues = r?.repo?.issues?.totalCount, sum = this.inbox && GROUPS.reduce((n, [id]) => n + this.inbox[id].length, 0);
     const names = list ? { prs: "Projects", foryou: NAMES.foryou } : r && !r.folder ? { ...NAMES, worktrees: undefined } : NAMES, broken = Boolean(r?.error); // no count is coming then
-    const counts = { prs: list ? (this.projects && this.away ? this.listed().length : undefined) : r?.listed ? r.prs.length : broken ? undefined : null, worktrees: r?.trees.length || (r?.treesRead ? 0 : null), issues: issues ?? (broken ? undefined : null), foryou: sum ?? (this.inboxError ? undefined : null) };
+    const counts = { prs: list ? (this.projects && this.away ? this.listed().length : undefined) : r?.listed ? r.prs.length : broken ? undefined : null, worktrees: r?.branches ? r.trees.filter((w) => !w.branch).length + r.branches.here.length : r?.treesRead ? r.trees.length : null, issues: issues ?? (broken ? undefined : null), foryou: sum ?? (this.inboxError ? undefined : null) };
     if (list) counts.prs ??= null;
     return h_flex().h(38).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border).children(Object.entries(names).filter(([, label]) => label).map(([id, label]) => {
       const on = id === "foryou" ? this.tab === id : list ? this.tab !== "foryou" : this.shown() === id, small = this.unnamed && !list, color = on ? t.foreground : t.muted;

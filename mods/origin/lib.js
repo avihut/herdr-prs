@@ -77,12 +77,51 @@ export const canWrite = (repo) => ["WRITE", "MAINTAIN", "ADMIN"].includes(repo?.
 export const repoFolder = (commonDir) => commonDir.replace(/\/\.git\/?$/, "") || "/";
 
 // `git worktree list --porcelain`, with what `daft list` knows of each branch.
-export function worktrees(porcelain, facts = []) {
+export function worktrees(porcelain, facts = [], root = "") {
+  const place = (path) => (path?.startsWith("/") ? path : `${root}/${path}`.split("/").reduce((at, part) => (part === ".." ? at.slice(0, -1) : part && part !== "." ? [...at, part] : at), [""]).join("/")); // daft's are relative
   return porcelain.split("\n\n").map((block) => {
     const field = (name) => block.match(new RegExp(`^${name} (.+)$`, "m"))?.[1] ?? null;
     const path = field("worktree"), branch = field("branch")?.replace("refs/heads/", "") ?? null;
-    return { path, branch, bare: /^bare$/m.test(block), facts: facts.find((f) => f.kind === "worktree" && (branch ? f.name === branch : f.is_sandbox && f.name === path?.split("/").pop())) ?? null };
+    const known = facts.find((f) => f.kind === "worktree" && (branch ? f.name === branch : f.is_sandbox ? f.name === path?.split("/").pop() : f.path && place(f.path) === path)) ?? null;
+    return { path, branch: branch ?? (known && !known.is_sandbox ? known.name : null), bare: /^bare$/m.test(block), facts: known }; // git gives no branch in the middle of a rebase
   }).filter((w) => w.path && !w.bare);
+}
+
+// What git knows of the branches here, and of GitHub's as they were when it last fetched.
+export const REFS = ["for-each-ref", `--format=${["refname", "objectname", "upstream:remotename", "upstream:remoteref", "upstream:track,nobracket", "committerdate:iso-strict"].map((f) => `%(${f})`).join("%09")}`, "refs/heads", "refs/remotes/origin"];
+const HEAD = "target{oid ...on Commit{committedDate}}";
+// GitHub's own as they are now: each of `names`, and the others. shortcut: the first 100, page when someone misses one
+export const headsQuery = ({ owner, name }, names) => `{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){refs(refPrefix:"refs/heads/",first:100){totalCount nodes{name ${HEAD}}} ${names.map((n, i) => `b${i}:ref(qualifiedName:${JSON.stringify(`refs/heads/${n}`)}){name ${HEAD}}`).join(" ")}}}`;
+export function headsFrom({ refs, ...named }) {
+  return { total: refs.totalCount, at: new Map([...refs.nodes, ...Object.values(named)].filter(Boolean).map((b) => [b.name, { oid: b.target.oid, date: b.target.committedDate }])) };
+}
+
+// The branches here with how each stands with GitHub, and the ones that are only there. `heads` is null when
+// GitHub can't say, and then it's as of the last fetch. `stands`: null when it can't be told, or
+//   none: it was never pushed   gone: deleted there   differs: they share a name, and neither follows the other
+//   push, pull: commits only here, only there   more: GitHub has some that weren't fetched
+export function branches(refs, heads) {
+  const here = [], there = new Map();
+  for (const line of refs.split("\n")) {
+    const [ref, oid, remote, follows, track, date] = line.split("\t");
+    if (ref.startsWith("refs/heads/")) here.push({ name: ref.slice(11), oid, remote, follows, track, date });
+    else if (ref.startsWith("refs/remotes/origin/") && ref !== "refs/remotes/origin/HEAD") there.set(ref.slice(20), { oid, date });
+  }
+  const stands = (b, name) => {
+    const count = (word) => Number(new RegExp(`${word} (\\d+)`).exec(b.track)?.[1] ?? 0), moves = { push: count("ahead"), pull: count("behind"), more: false };
+    if (b.follows && name === null) return b.track === "gone" || !b.track ? null : moves; // a fork's, or a pull request's
+    const last = there.get(name), now = heads ? heads.at.get(name) : last;
+    if (!now) return b.follows || last ? { gone: true } : { none: true };
+    if (!b.follows || b.track === "gone") return now.oid === b.oid ? { push: 0, pull: 0, more: false } : { differs: true };
+    return { ...moves, more: now.oid !== last?.oid && now.oid !== b.oid };
+  };
+  const taken = new Set(), local = here.map((b) => {
+    const name = !b.follows ? b.name : b.remote === "origin" && b.follows.startsWith("refs/heads/") ? b.follows.slice(11) : null;
+    taken.add(name);
+    return { name: b.name, date: b.date, remote: name, stands: stands(b, name) };
+  });
+  const rest = [...(heads?.at ?? there)].filter(([name]) => !taken.has(name)).map(([name, { date }]) => ({ name, date }));
+  return { here: local, there: rest.sort((a, b) => (a.date < b.date ? 1 : -1)), more: Boolean(heads && heads.total > heads.at.size) };
 }
 
 // The worktree a folder is in: the deepest one, since some layouts put worktrees inside another.
