@@ -272,15 +272,18 @@ export default class Origin extends View {
       try {
         r.daft ||= await this.call(r.on, "daft", ["--version"]).then(() => true, (e) => !e.missing);
         if (!r.folder) return;
-        await Promise.all([this.relist(r), this.readBranches(r, r.heads ?? null)]); cx.notify();
+        await this.relist(r); cx.notify();
         const facts = async () => { r.facts = JSON.parse(await this.call(r.on, "daft", ["list", "-b", "--columns=-pr", "--format", "json"], { cwd: r.folder, timeout: 60000 })); await this.relist(r); };
-        await Promise.all([r.daft && facts(), this.readHeads(r).then((heads) => this.readBranches(r, heads))]);
+        await Promise.all([r.daft && facts(), this.readHeads(r).then((heads) => { r.heads = heads; return this.readBranches(r); })]);
       } catch {} // it's asked again
       finally { r.reading = null; r.treesRead = true; if (r.treesNext === Infinity) r.treesNext = Date.now() + Math.max(30000, 10 * (Date.now() - from)); cx.notify(); }
     });
   }
-  async relist(r) { r.trees = worktrees(await this.call(r.on, "git", ["worktree", "list", "--porcelain"], { cwd: r.folder }), r.facts, r.folder); }
-  async readBranches(r, heads) { r.heads = heads; r.branches = branches(await this.call(r.on, "git", REFS, { cwd: r.folder }), heads); }
+  async relist(r) {
+    const [list] = await Promise.all([this.call(r.on, "git", ["worktree", "list", "--porcelain"], { cwd: r.folder }), this.readBranches(r)]);
+    r.trees = worktrees(list, r.facts, r.folder);
+  }
+  async readBranches(r) { const refs = await this.call(r.on, "git", REFS, { cwd: r.folder }); r.branches = branches(refs, r.heads ?? null); }
   // What GitHub has right now, so a branch's state isn't as old as the last fetch. Asks about origin: `gh repo view` can mean a fork's parent.
   async readHeads(r) {
     try {
