@@ -693,7 +693,7 @@ export default class Origin extends View {
 
   // ---- branches: the ones with a worktree here, the others here, and the ones only on GitHub
 
-  // Where a branch stands, in three columns with daft's own signs. Each is null when it can't be told, a check when there's nothing.
+  // Where a branch stands, in three columns with daft's own signs and colours: green is what it has, red what it lacks. Each is null when it can't be told, a check when there's nothing.
   standing(r, { branch, tree }, t) {
     const f = tree ? tree.facts : r.facts.find((f) => f.kind === "branch" && f.name === branch), gh = branch ? r.branches?.here.find((b) => b.name === branch)?.stands : null, main = mainOf(r), waiting = (known) => (known || r.treesRead ? null : this.bar(34, t, 8));
     const sign = (said, color) => div().flex_none().font_family(mono()).text_color(color).child(said), even = () => icon("check", 12, t.muted);
@@ -704,18 +704,18 @@ export default class Origin extends View {
     const pull = gh?.pull || gh?.more, news = gh?.more ? (gh.pull ? `more than ${plural(gh.pull, "commit")}` : "new commits") : plural(gh?.pull, "commit"), [files, github, base] = this.widths();
     const stand = !gh ? [null, [waiting(r.branches)].filter(Boolean)] : gh.none ? ["It was never pushed to GitHub", ["Never pushed"]] : gh.gone ? ["GitHub doesn't have it any more", ["Deleted"]] : gh.differs ? ["GitHub has a branch of this name with other commits, and neither follows the other", [sign("Differs", t.ansi3)]]
       : !gh.push && !pull ? ["The same as on GitHub", [even()]]
-        : [[gh.push && `${plural(gh.push, "commit")} to push`, pull && `${news} on GitHub to pull`].filter(Boolean).join(", "), [...(gh.push ? [sign(`⇡${few(gh.push)}`, pull ? t.ansi3 : t.ansi2)] : []), ...(pull ? [this.pullSign(r, tree, gh.pull ? `⇣${few(gh.pull)}${gh.more ? "+" : ""}` : "⇣new", gh, news, t)] : [])]];
+        : [[gh.push && `${plural(gh.push, "commit")} to push`, pull && `${news} on GitHub to pull`].filter(Boolean).join(", "), [...(gh.push ? [sign(`⇡${few(gh.push)}`, t.ansi2)] : []), ...(pull ? [this.pullSign(r, tree, gh.pull ? `⇣${few(gh.pull)}${gh.more ? "+" : ""}` : "⇣new", gh, news, t)] : [])]];
     return h_flex().flex_none().gap(8).items_center().text_size(11.5).text_color(t.muted)
       .when(r.daft !== false, (e) => e.child(cell("files", files, kinds.length ? kinds.map(([n, , , word]) => `${n} ${word}`).join(", ") : f && tree ? "No uncommitted files" : null, !tree ? [] : !f ? [waiting()].filter(Boolean) : full ? [div().text_color(red(t)).child(plural(few(uncommitted(tree)), "file"))] : kinds.length ? kinds.map(([n, mark, color]) => sign(`${mark}${n}`, color)) : [even()])))
       .child(cell("github", github, ...stand))
       .when(r.daft !== false, (e) => e.child(!f ? cell("base", base, null, [waiting(!tree && r.facts.length)].filter(Boolean)) : branch === main || f.ahead === null ? cell("base", base, null, [])
-        : cell("base", base, f.ahead || f.behind ? [f.ahead && `${plural(f.ahead, "commit")} that ${main} doesn't have`, f.behind && `${f.behind} behind it`].filter(Boolean).join(", ") : `The same as ${main}`, f.ahead || f.behind ? [f.ahead && `+${few(f.ahead)}`, f.behind && `-${few(f.behind)}`].filter(Boolean).map((said) => sign(said, t.muted)) : [even()])));
+        : cell("base", base, f.ahead || f.behind ? [f.ahead && `${plural(f.ahead, "commit")} that ${main} doesn't have`, f.behind && `${f.behind} behind it`].filter(Boolean).join(", ") : `The same as ${main}`, f.ahead || f.behind ? [f.ahead && sign(`+${few(f.ahead)}`, t.ansi2), f.behind && sign(`-${few(f.behind)}`, red(t))].filter(Boolean) : [even()])));
   }
   // What there is to pull is the button that pulls it, where daft can: it leaves a branch alone that has commits of its own.
   pullSign(r, tree, said, gh, news, t) {
     const can = Boolean(tree?.branch && r.daft && !gh.push && !uncommitted(tree) && this.idle(r));
-    return !can ? div().flex_none().font_family(mono()).text_color(gh.push ? t.ansi3 : t.foreground).child(said)
-      : Button.new(`pull-${tree.path}`).h(18).px(6).flex().flex_none().items_center().rounded(5).border_1().border_color(t.border).font_family(mono()).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(`Pull ${news}`).accessibility_label(`Pull ${news} into ${tree.branch}`)
+    return !can ? div().flex_none().font_family(mono()).text_color(red(t)).child(said)
+      : Button.new(`pull-${tree.path}`).h(18).px(6).flex().flex_none().items_center().rounded(5).border_1().border_color(t.border).font_family(mono()).text_color(red(t)).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(`Pull ${news}`).accessibility_label(`Pull ${news} into ${tree.branch}`)
         .on_click((_e, cx) => { cx.stop_propagation(); this.update(r, tree, cx); }).child(said);
   }
   widths() { return this.narrow ? [54, 74, 62] : [108, 88, 80]; }
