@@ -454,11 +454,14 @@ export default class Origin extends View {
   }
   update(r, tree, cx) { this.daft(r, ["update", tree.branch], [`Updating ${tree.branch}`, `Updated ${tree.branch}`, `Couldn't update ${tree.branch}`], cx); }
 
+  // Fills the question's field and moves the keyboard there: now, and once it has been drawn.
+  type(text, cx) { this.field.set_value(text); this.field.focus(); cx.timer.after(150, () => { if (this.ask) this.field.focus(); }); }
+
   // Opens a question about a repository at the bottom of the pane, and finds out what it has to say.
   question(r, kind, cx, more = {}) {
     const ask = this.ask = { r, kind, ...more };
     this.confirm = null;
-    if (kind === "start") { this.field.set_value(more.name ?? ""); this.field.focus(); }
+    if (kind === "start") this.type(more.name ?? "", cx);
     if (kind === "clone") cx.spawn(async (cx) => {
       const [paths, home, ssh] = await Promise.all([
         this.call(r.on, "daft", ["repo", "list", "--format", "json"]).then((out) => JSON.parse(out).filter((p) => !p.removed_at && p.worktrees).map((p) => p.path), () => []),
@@ -467,7 +470,7 @@ export default class Origin extends View {
       ]);
       const name = r.repo?.nameWithOwner ?? r.name, folder = usualFolder(paths) ?? home;
       Object.assign(ask, { home, url: ssh ? `git@github.com:${name}.git` : `https://github.com/${name}.git` });
-      if (this.ask === ask) { this.field.set_value(home && folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder); this.field.focus(); }
+      if (this.ask === ask) this.type(home && folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder, cx);
       cx.notify();
     });
     if (kind === "prune" || kind === "sync") cx.spawn(async (cx) => {
