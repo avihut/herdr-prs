@@ -148,6 +148,7 @@ export function daftSays({ code = 0, stdout = "", stderr = "" }) {
     else if (/^(\d+ |(Updated|Pruned|Skipped|Deleted|Nothing) )/.test(line)) sums.push(line);
   });
   const fatal = /fatal: (.+)/.exec(stderr)?.[1];
+  let lost = 0; // branches daft counts as failed because GitHub no longer has them
   for (const line of split(stderr)) {
     const [, kind, text] = /^(warning|error|Error): +(.+)$/.exec(line) ?? [], diverged = /^\* \S diverged (.+)$/.exec(text)?.[1];
     if (diverged) add("skip", `${diverged}: not updated, it has commits that GitHub doesn't`);
@@ -155,12 +156,13 @@ export function daftSays({ code = 0, stdout = "", stderr = "" }) {
     else if (/^(Skipped \d|\d+ worktree\(s\)|Aborting)/.test(text)) continue; // said already
     else if (text) add(kind === "warning" ? "skip" : "fail", kind === "Error" && fatal && !text.includes(fatal) ? `${text}: ${fatal}` : text);
     else if (/no such ref was fetched/.test(line)) { // its branch on GitHub is gone, which prune has said if it ran
-      const gone = /'([^']+)'/.exec(lines.pop()?.text)?.[1];
+      const gone = /'([^']+)'/.exec(lines.pop()?.text)?.[1]; lost++;
       if (!lines.some((l) => l.text.startsWith(`${gone}: `))) add("skip", `${gone}: no longer on GitHub`);
     } else if (/^Untrusted repo/.test(line)) add("skip", `${line}. If you trust it, run daft hooks trust in it.`);
   }
   if (code && !lines.length) add("fail", (stderr || stdout).trim().slice(0, 300) || "daft failed and didn't say why.");
-  return { sum: sums.join(". ") || null, lines };
+  const sum = sums.join(". ").replace(/(\d+) worktrees? failed/, (all, n) => (Number(n) === lost ? `${n} no longer on GitHub` : all));
+  return { sum: sum || null, lines };
 }
 
 // Back and forward, as in a browser: going somewhere new drops what was ahead.

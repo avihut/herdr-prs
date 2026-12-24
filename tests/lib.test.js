@@ -206,7 +206,7 @@ test("what daft says is told without the terminal's part", () => {
     stdout: "Pruning origin\nURL: x\n * — pruned feat/merged — removed worktree, local branch, remote tracking branch\nPruned 1 branch, removed 1 worktree\nUpdating from origin\n * ✓ up to date feat/behind\n * ⊘ skipped feat/dirty\n * ✗ failed feat/gone\n * ✓ updated ✦ main\n   Updating 6a..93\n   Fast-forward\n",
     stderr: "warning: Skipping feat/gone: remote branch is gone but the local branch is not merged into main (use --force to delete anyway)\nwarning: Skipped 1 gone-but-unmerged branch (use --force to delete): feat/gone\nwarning: Skipping 'feat/dirty': has uncommitted changes (use --force to update anyway)\nwarning:  * ⊘ diverged feat/both\nerror: Failed to update 'feat/gone': Failed: Git pull failed: Your configuration specifies to merge with the ref 'refs/heads/feat/gone'\nfrom the remote, but no such ref was fetched.\n\nerror: 1 worktree updated, 1 worktree failed\nError: 1 worktree(s) failed to update\n",
   });
-  assert.equal(sync.sum, "Pruned 1 branch, removed 1 worktree. 1 worktree updated, 1 worktree failed");
+  assert.equal(sync.sum, "Pruned 1 branch, removed 1 worktree. 1 worktree updated, 1 no longer on GitHub");
   assert.deepEqual(sync.lines.map((l) => [l.state, l.text]), [
     ["pass", "feat/merged: removed"], ["pass", "main: updated"],
     ["skip", "feat/gone: remote branch is gone but the local branch is not merged into main"], ["skip", "feat/dirty: has uncommitted changes"],
@@ -218,6 +218,8 @@ test("what daft says is told without the terminal's part", () => {
   assert.deepEqual(daftSays({ code: 1, stderr: "error: cannot delete 'feat/x': has uncommitted changes in worktree (use -D to force)\nError: Aborting: 1 of 1 branch failed validation. No branches were deleted.\n" }).lines, [{ state: "fail", text: "cannot delete 'feat/x': has uncommitted changes in worktree" }]);
   assert.deepEqual(daftSays({ code: 1, stderr: "Error: git fetch failed\n\nCaused by:\n    Git fetch failed: fatal: unable to access\n" }).lines, [{ state: "fail", text: "git fetch failed: unable to access" }]);
   assert.deepEqual(daftSays({ stdout: "Cloned into 'app'\n", stderr: "Untrusted repo — 1 daft.yml hook not run: post-clone\n   To run them, trust this repo:       daft hooks trust\n" }).lines, [{ state: "skip", text: "Untrusted repo — 1 daft.yml hook not run: post-clone. If you trust it, run daft hooks trust in it." }]);
+  const mixed = daftSays({ code: 1, stderr: "error: Failed to update 'a': Failed: merge with the ref 'refs/heads/a'\nfrom the remote, but no such ref was fetched.\nerror: Failed to update 'b': Failed: disk full\nerror: 2 worktrees failed\n" });
+  assert.deepEqual([mixed.sum, mixed.lines.map((l) => l.state)], ["2 worktrees failed", ["skip", "fail"]]);
   assert.deepEqual(daftSays({}), { sum: null, lines: [] });
   assert.equal(daftSays({ code: 2 }).lines[0].state, "fail");
 });
