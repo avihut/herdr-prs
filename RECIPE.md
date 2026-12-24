@@ -9,21 +9,23 @@ A pane beside your terminals with the pull requests of the repository you're wor
 The pane is about 496px wide, on the theme's `background`, in the UI font at 13px. Secondary text is 11.5 to 12px in `muted`. Branch and check names use the terminal font at 12px.
 
 1. **Header, 42px.** The owner in `muted` and the repository in semibold, 14px. The owner is a button: it shows all the projects. While a pull request or an issue is read, its number follows and the repository is a button too, back to its list: `owner / repository / #12`. At the right, 26px icon buttons: open on GitHub, back, forward, refresh (it turns while loading). Those that come and go stand before back and forward, so these two never move.
-2. **Tabs, 38px.** Pull requests, Issues, About and For you, 26px high, the shown one on `selected`. Each count sits in a 16px pill of `foreground` at 12%. Over the projects there are two: Projects and For you.
+2. **Tabs, 38px.** Pull requests, Worktrees, Issues, About and For you, 26px high, the shown one on `selected`. Each count sits in a 16px pill of `foreground` at 12%. Under 450px the ones not shown have an icon for a name. A repository that isn't cloned here has no Worktrees. Over the projects there are two: Projects and For you.
 3. **The list.**
    - **This worktree**: its pull request, expanded the first time.
    - **Open**, with a count, and how many are failing and running at the right. A row has a 16px status icon (red cross, turning ring, green tick, or the pull request glyph without checks), the title on as many lines as it needs, then number, author, age, lines added and removed, and two of its labels, `+1` for the rest. A label is a 17px pill in its own color, worked out as GitHub does it: solid in light mode, a tint with a lighter text and border in dark mode.
    - Expanded, a row becomes a card: all its labels, the failing and running checks with their times, one line for the rest ("12 passed, 3 skipped", with a down arrow) that opens them and then says "Show fewer" with an up arrow and no status, and a row of buttons.
    - **Worktrees without a PR**: the branch, then uncommitted files in orange, commits ahead and behind, whether it's pushed, and the age of the last commit. At the right, the spaces open in it as 18px avatars with a status mark, or **Open**.
    - **Closed and merged**, folded.
-4. **One pull request.** Its number ends the path in the header, with copy link. The title at 17px, its state, author, files and lines, then a card with a line each for: the branch and its base, whether it can be merged and why not, the worktree, who it's assigned to, the reviewers with an icon for what each one said last, and the checks. Below it the description as Markdown, then **Conversation** with the comments and reviews, oldest first. Comments on the code are in a box under their review, with the file and line, and folded when resolved. A bar at the bottom says whether it can be merged and has the button.
-5. **About.** The repository's description at 14px, then in `muted` with 13px icons: private or public, what it was forked from, archived, stars, and its language. Under a line, the README as Markdown, or "No README". Its relative links need the repository's address put before them. Herdr draws no web pictures in Markdown and leaves a gap, so here and in a conversation each one becomes a link with its description.
-6. **A confirmation** takes the bar's place, on `surface`: the question, two checkboxes, and two buttons.
-7. **A space that isn't in a repository** gets "Which project is this space for?" with a filter and the projects. The same list is behind the owner's name. It has two parts: **On this computer**, then **Only on GitHub** with the names in `muted` and the archived ones last.
+4. **Worktrees.** At the top **New branch**, and at the right **Update all**, **Prune** and **Sync**, 26px buttons. Then the worktrees as rows like those above, the terminal's own first, then the default branch, then those with a space. A row also has its pull request's number, what there is to pull, and two 26px icon buttons in columns: update, for a branch that is on GitHub, and remove, faint with uncommitted files.
+5. **One pull request.** Its number ends the path in the header, with copy link. The title at 17px, its state, author, files and lines, then a card with a line each for: the branch and its base, whether it can be merged and why not, the worktree, who it's assigned to, the reviewers with an icon for what each one said last, and the checks. Below it the description as Markdown, then **Conversation** with the comments and reviews, oldest first. Comments on the code are in a box under their review, with the file and line, and folded when resolved. A bar at the bottom says whether it can be merged and has the button. An issue's bar has **Start a branch**, or the branch and its spaces once there is one.
+6. **About.** The repository's description at 14px, then in `muted` with 13px icons: private or public, what it was forked from, archived, stars, and its language. Under a line, the README as Markdown, or "No README". Its relative links need the repository's address put before them. Herdr draws no web pictures in Markdown and leaves a gap, so here and in a conversation each one becomes a link with its description.
+7. **A confirmation** takes the bar's place, on `surface`: the question, two checkboxes, and two buttons. daft's questions look the same, at the bottom of any tab: one field for a branch's name or a clone's folder, or the branches that are gone from GitHub with their uncommitted files, merged pull request and open spaces.
+8. **How it went.** While daft works, a line at the bottom with a turning ring. Then its sum, with a button to close it, and a 12px line with an icon for each branch it changed or left alone.
+9. **A space that isn't in a repository** gets "Which project is this space for?" with a filter and the projects. The same list is behind the owner's name. It has two parts: **On this computer**, then **Only on GitHub** with the names in `muted` and the archived ones last.
    - The icon says where a project is: a book when it's cloned here, a laptop when it has no remote, a cloud when it's only on GitHub, a box when it's archived there. After the name, 11px and dimmer: a lock or a globe for private or public, and a fork.
    - A row is one 36px line. At its right, up to three numbers with a 12px icon each and no words: open pull requests, branches on origin, local worktrees. Pointing at one says what it is. Each has a column as wide as its longest number. They are in `muted`, pull requests there are in `foreground`, and a zero is at half strength. A dash stands where GitHub has no answer.
    - A 26px button beside the filter opens a menu that switches each number and each kind of project on or off. It stays open, and names the icons.
-8. **Loading.** Bars of `foreground` at 15% stand where the text will be, and pulse: rows for a list, pills for the counts, a card and lines for a pull request, one bar for the facts daft still owes a worktree. "None" shows only once a list has arrived.
+10. **Loading.** Bars of `foreground` at 15% stand where the text will be, and pulse: rows for a list, pills for the counts, a card and lines for a pull request, one bar for the facts daft still owes a worktree. "None" shows only once a list has arrived.
 
 ## How it behaves
 
@@ -32,6 +34,8 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 - Back and forward work as in a browser, over projects, tabs, pull requests and issues. The mouse's side buttons do the same. Moving to a terminal in another repository starts afresh.
 - A project picked in a space that isn't in a repository is remembered for it. Picked elsewhere, it shows until you go back or the terminal changes repository.
 - A click on a row opens its checks. A click on a check opens its log. Right-click a row to open it on GitHub or copy its link.
+- **Clone** stands first among the header's buttons while a repository that's only on GitHub is shown.
+- Cloning, starting a branch, removing a worktree, updating all, pruning and syncing ask first. Updating one doesn't: it only moves a branch forward. One of these runs at a time in a repository, in all the panes that show it, and nothing else that writes can start meanwhile.
 - Merging, marking as ready and changing the base all ask first. From a row, the button opens the pull request with the question already asked.
 - The button names what stands in the way: "4 checks failing", "Conflicts", "Needs review", "Behind its base", "Draft".
 - `ctrl-shift-g` opens the pane at the right of the shown tab and closes it.
@@ -57,6 +61,11 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 - With a merge queue, `gh pr merge` succeeds before anything is merged. Ask for the state before removing a worktree.
 - A fork's branch can have the name of one of yours. Match worktrees only to pull requests from the repository itself.
 - `daft list` takes seconds in a large repository. Show git's list at once and add the facts when they come. Write `--columns=-pr` with the equals sign.
+- `daft sync` and `daft prune` have no dry run. `git remote prune origin --dry-run`, and the branches whose upstream git calls `[gone]`, say beforehand which branches they will look at. Set `LC_ALL=C`: git translates both.
+- `daft sync` exits with 1 when one worktree couldn't be updated. Read its lines, not its code.
+- `daft update` (1.28) says `[updated]` for a branch that has diverged too, and leaves it alone. Only when a branch moved do git's own indented lines follow.
+- `daft start` takes a branch and a base. Give both: in a bare root there's no current branch to start from.
+- Text from GitHub is anyone's. Cut it before a pattern searches it, bound the patterns, and open only web and mail links.
 - A hidden pane's timers keep running, and a pane isn't told its own id (`props()` is null). Herdr draws only what's on screen, so start every call from `render` and let the timer only ask for a redraw.
 - A click in the pane moves the focus to it, and it has no folder. Keep the last terminal's, or the list jumps to another repository.
 - `herdr-app check` draws only the first frame, so `scripts/check.js` draws each state with made-up data, four at a time: a frame has a time limit.
@@ -68,4 +77,5 @@ The pane is about 496px wide, on the theme's `background`, in the UI font at 13p
 - In a repository's bare root and in two of its worktrees, the list is the same, and the worktree's own pull request is on top.
 - In a repository without pull requests, its worktrees show.
 - **Open in a worktree** makes the worktree, runs its hooks and shows a space in it.
+- On a repository with a branch that was merged and deleted on GitHub, one that was only deleted, one with an uncommitted file and one that is behind: **Sync** removes the first, updates the last, keeps the others and says why.
 - Merging with both boxes ticked leaves no worktree, no local branch and no branch on GitHub. With an uncommitted file, the worktree stays and the question says why.

@@ -2,6 +2,6 @@
   "place": "none",
   "title": "Origin",
   "palette": [
-    { "title": "Show or hide Origin", "command": "mod.open", "args": { "name": "origin-toggle" }, "words": "github repositories projects pull requests prs issues ci checks worktrees pane" }
+    { "title": "Show or hide Origin", "command": "mod.open", "args": { "name": "origin-toggle" }, "words": "github repositories projects pull requests prs issues ci checks worktrees daft clone branch sync prune pane" }
   ]
 }

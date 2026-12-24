@@ -81,7 +81,7 @@ export function worktrees(porcelain, facts = []) {
   return porcelain.split("\n\n").map((block) => {
     const field = (name) => block.match(new RegExp(`^${name} (.+)$`, "m"))?.[1] ?? null;
     const path = field("worktree"), branch = field("branch")?.replace("refs/heads/", "") ?? null;
-    return { path, branch, bare: /^bare$/m.test(block), facts: facts.find((f) => f.kind === "worktree" && branch && f.name === branch) ?? null };
+    return { path, branch, bare: /^bare$/m.test(block), facts: facts.find((f) => f.kind === "worktree" && (branch ? f.name === branch : f.is_sandbox && f.name === path?.split("/").pop())) ?? null };
   }).filter((w) => w.path && !w.bare);
 }
 
@@ -117,6 +117,50 @@ export async function carryOut(call, { repo, folder }, pr, act) {
   // Without --force: daft refuses to remove anything that isn't safely on GitHub.
   try { await call("daft", ["remove", "--local", pr.headRefName], { cwd: folder, timeout: 600000 }); }
   catch (e) { return `Merged, but its worktree stayed. ${e.message}`; }
+}
+
+// ---- daft's own commands
+
+// Where most of these repositories are, for one more.
+export function usualFolder(paths) {
+  const seen = new Map();
+  for (const path of paths) { const up = path.slice(0, path.lastIndexOf("/")); seen.set(up, (seen.get(up) ?? 0) + 1); }
+  return [...seen].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+// The branch to start for an issue, named as GitHub does it.
+export function branchFor({ number, title }) {
+  const words = title.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  let name = words.length ? String(number) : `issue-${number}`;
+  for (const word of words) { if (name.length + word.length >= 50) break; name += `-${word}`; }
+  return name;
+}
+
+// What daft printed, as a sum and lines with a state each, without what only helps in a terminal.
+export function daftSays({ code = 0, stdout = "", stderr = "" }) {
+  const sums = [], lines = [], split = (text) => text.replace(/\x1b\[[\d;]*m/g, "").split("\n").map((line) => line.trimEnd());
+  const add = (state, text) => lines.push({ state, text: text.replace(/\s*\(use -[^)]*\)/g, "").replace(/^Skipping '?([^':]+)'?: /, "$1: ") });
+  split(stdout).forEach((line, i, all) => {
+    const [, tag, word = tag, branch] = /^ \* (?:\[([a-z ]+)\]|\S ([a-z ]+?)) (?:✦ )?(\S+)(?: — .+)?$/.exec(line) ?? [];
+    if (word === "pruned") add("pass", `${branch}: removed`);
+    // daft calls a branch that has diverged "updated" too. When one really moved, git's own lines follow.
+    else if (word === "updated") add(...(all[i + 1]?.startsWith("   ") ? ["pass", `${branch}: updated`] : ["skip", `${branch}: not updated, it has commits that GitHub doesn't`]));
+    else if (/^(\d+ |(Updated|Pruned|Skipped|Deleted|Nothing) )/.test(line)) sums.push(line);
+  });
+  const fatal = /fatal: (.+)/.exec(stderr)?.[1];
+  for (const line of split(stderr)) {
+    const [, kind, text] = /^(warning|error|Error): +(.+)$/.exec(line) ?? [], diverged = /^\* \S diverged (.+)$/.exec(text)?.[1];
+    if (diverged) add("skip", `${diverged}: not updated, it has commits that GitHub doesn't`);
+    else if (/^\d+ worktrees? /.test(text)) sums.push(text);
+    else if (/^(Skipped \d|\d+ worktree\(s\)|Aborting)/.test(text)) continue; // said already
+    else if (text) add(kind === "warning" ? "skip" : "fail", kind === "Error" && fatal && !text.includes(fatal) ? `${text}: ${fatal}` : text);
+    else if (/no such ref was fetched/.test(line)) { // its branch on GitHub is gone, which prune has said if it ran
+      const gone = /'([^']+)'/.exec(lines.pop()?.text)?.[1];
+      if (!lines.some((l) => l.text.startsWith(`${gone}: `))) add("skip", `${gone}: no longer on GitHub`);
+    } else if (/^Untrusted repo/.test(line)) add("skip", `${line}. If you trust it, run daft hooks trust in it.`);
+  }
+  if (code && !lines.length) add("fail", (stderr || stdout).trim().slice(0, 300) || "daft failed and didn't say why.");
+  return { sum: sums.join(". ") || null, lines };
 }
 
 // Back and forward, as in a browser: going somewhere new drops what was ahead.

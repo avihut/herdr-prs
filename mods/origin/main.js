@@ -1,14 +1,14 @@
 // What is at the origin of the repository the focused terminal is in: its pull requests with their
 // checks and worktrees, its issues, your other projects, and what waits for you on GitHub.
 // Every worktree of a repository shows the same list, and so does its bare root.
-// Reads with `gh`, `git` and `daft`; the only writes are the ones `confirmView` asks about.
+// Reads with `gh`, `git` and `daft`. It writes when you open or update a worktree, and what `confirmView` and `askView` ask about.
 // Role "menu" (props { role: "menu", url }) is a row's right-click menu, role "counts" the one that picks
 // which projects show, and which numbers beside them.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Checkbox, Input, InputState, TextView } from "gpui-base";
 import { spaces, panes, focused, exec, run, theme, settings, props, shared, setShared, home, openOverlay, closeOverlay } from "herdr";
-import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, login, reviewers, conversation, ABOUT, aboutOf, absolute, unpictured, cut, isWeb } from "./lib.js";
+import { checks, count, overall, plural, span, ago, blocker, methods, canWrite, repoFolder, worktrees, treeOf, treeFor, uncommitted, keeps, compareUrl, carryOut, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, login, reviewers, conversation, ABOUT, aboutOf, absolute, unpictured, cut, isWeb, usualFolder, branchFor, daftSays } from "./lib.js";
 
 const MOD = "origin", WIDTH = 496;
 const LIMIT = 50; // rows asked of each list
@@ -23,7 +23,9 @@ const READ = { prs: `${OPEN},body,createdAt,changedFiles,comments,reviews,review
 // Comments on the code, which gh pr view doesn't have. shortcut: the first 100 threads and 50 comments in each, page when that's too few
 const THREADS = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{id isResolved isOutdated path line originalLine comments(first:50){nodes{author{login} body createdAt pullRequestReview{id}}}}}}}}";
 const THREAD = "[.data.repository.pullRequest.reviewThreads.nodes[]|{id,resolved:.isResolved,outdated:.isOutdated,path,line:(.line//.originalLine),comments:[.comments.nodes[]|{author,body,createdAt,review:.pullRequestReview.id}]}]";
-const NAMES = { prs: "Pull requests", issues: "Issues", about: "About", foryou: "For you" };
+const NAMES = { prs: "Pull requests", worktrees: "Worktrees", issues: "Issues", about: "About", foryou: "For you" };
+const GLYPHS = { prs: "pr", worktrees: "worktree", issues: "issue", about: "repo", foryou: "user" }; // a narrow pane has no room for the names
+const NARROW = 450;
 const REVIEW = { APPROVED: ["Approved", "ansi2"], CHANGES_REQUESTED: ["Changes requested", "ansi1"], REVIEW_REQUIRED: ["Review required", "muted"] };
 // A reviewer's verdict: icon, color, words.
 const VERDICT = {
@@ -65,6 +67,10 @@ const hidden = () => shared("origin.hidden") ?? []; // the ids switched off, of 
 const CLONES = `say() { printf '%s\\t%s\\t%s\\n' "$1" "$(git -C "$1" remote get-url origin 2>/dev/null)" "$(git -C "$1" worktree list 2>/dev/null | grep -vc '(bare)$')"; }
 for p; do say "$p"; done
 for p; do dirname "$p"; done | sort -u | while IFS= read -r up; do for d in "$up"/*/; do if [ -d "$d.git" ] && [ ! -L "\${d%/}" ]; then say "\${d%/}"; fi; done; done`;
+// Branches here that were on GitHub and aren't any more. Asks GitHub, and changes nothing.
+const GONE = `export LC_ALL=C; gone=$(git remote prune origin --dry-run) || exit 1
+{ printf '%s\\n' "$gone" | sed -n 's/.*\\[would prune\\] origin\\///p'; git for-each-ref --format='%(refname:short) %(upstream:track)' refs/heads | sed -n 's/ \\[gone\\]$//p'; } | sort -u |
+while IFS= read -r b; do if git show-ref -q --verify "refs/heads/$b"; then printf '%s\\n' "$b"; fi; done`;
 const MINE = `query($endCursor:String){viewer{repositories(first:100,after:$endCursor,ownerAffiliations:OWNER,orderBy:{field:NAME,direction:ASC}){pageInfo{hasNextPage endCursor}
 nodes{name isArchived ${ABOUT}}}}}`;
 
@@ -74,6 +80,8 @@ const AVATAR = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#
 const icon = (name, size, color) => svg(`mods/${MOD}/${name}.svg`).size(size).flex_none().text_color(color);
 const mono = () => settings().font_family ?? "JetBrains Mono";
 // By the background: settings().dark is the computer's appearance, and a light theme can be on in a dark one.
+const mainOf = (r) => r.repo?.defaultBranchRef?.name || r.facts.find((f) => f.is_default_branch)?.name || null;
+const ranked = (trees, rank) => trees.map((w) => [rank(w), w]).sort((a, b) => a[0] - b[0]).map(([, w]) => w);
 const red = (t) => (isDark(t.background) ? t.ansi9 : t.ansi1); // plain red is hard to read on black
 
 // What went wrong, for a person.
@@ -104,19 +112,22 @@ export default class Origin extends View {
     this.natural = this.r = undefined; // the terminal's repository and the one shown. undefined: looking, null: not in one
     this.all = false; // the projects are shown, to pick one
     this.trail = { past: [], future: [] };
-    this.open = this.detail = this.detailError = this.confirm = this.busy = null;
+    this.open = this.detail = this.detailError = this.confirm = this.ask = this.busy = null;
     this.notes = {}; this.at = 0;
     this.turned = new Set(); // threads opened or closed by hand
     this.tall = new Map(); this.folding = new Map(); // by a pull request's url: its card's height, and "open" or "shut" while that starts or runs
     this.query = InputState.new({ placeholder: "Find a project" });
     this.query.on("change", (_e, cx) => { this.at = 0; cx.notify(); });
     this.query.on("submit", (_e, cx) => this.choose(this.matching()[this.at], cx));
+    this.field = InputState.new(); // what a question of askView needs typed
+    this.field.on("change", (_e, cx) => cx.notify());
+    this.field.on("submit", (_e, cx) => this.answer(cx));
     cx.timer.every(3000, (cx) => cx.notify()); // render starts what is due
   }
 
   // Herdr drops what a closed copy had running, so another copy must be free to start it again.
   async close() {
-    for (const r of this.repos.values()) { if (r.loading === this) r.loading = null; if (r.reading === this) r.reading = null; }
+    for (const r of this.repos.values()) { if (r.loading === this) r.loading = null; if (r.reading === this) { r.reading = null; r.treesNext = 0; } if (r.work?.by === this) r.work = null; }
     if (this.inboxLoading === this) { this.inboxLoading = null; this.inboxAt = 0; }
     if (this.listing) this.projectsAt = 0;
   }
@@ -144,7 +155,7 @@ export default class Origin extends View {
 
   repo(on, place) {
     const key = JSON.stringify([on, place]), away = isName(place);
-    if (!this.repos.has(key)) this.repos.set(key, { folder: away ? null : place, name: away ? place : null, daft: away ? false : undefined, on, repo: null, prs: [], closed: [], issues: [], trees: [], facts: [], expanded: new Set(), all: new Set(), next: 0, slowAt: 0, treesNext: 0 });
+    if (!this.repos.has(key)) this.repos.set(key, { folder: away ? null : place, name: away ? place : null, daft: undefined, on, repo: null, prs: [], closed: [], issues: [], trees: [], facts: [], expanded: new Set(), all: new Set(), next: 0, slowAt: 0, treesNext: 0 });
     return this.repos.get(key);
   }
 
@@ -178,7 +189,7 @@ export default class Origin extends View {
   // ---- where you are in the pane, and back and forward through it
 
   here() { return { tab: this.tab, all: this.all || this.r === null, r: this.r, open: this.open, detail: this.detail }; }
-  show(view) { Object.assign(this, view); this.detailError = this.confirm = null; this.more = false; }
+  show(view) { Object.assign(this, view); this.detailError = this.confirm = this.ask = null; this.more = false; }
   go(view, cx) { visit(this.trail, this.here()); this.show({ ...this.here(), ...view }); cx.notify(); }
   travel(to, cx) {
     const view = step(this.trail, this.here(), to);
@@ -209,7 +220,7 @@ export default class Origin extends View {
         const list = (kind, state, fields) => this.gh(r, [kind, "list", "-R", r.repo.nameWithOwner, "--state", state, "--limit", String(LIMIT), "--json", fields]);
         await Promise.all([
           list("pr", "open", OPEN).then((prs) => { r.prs = prs.map((pr) => ({ ...pr, checks: checks(pr.statusCheckRollup) })); r.listed = true; cx.notify(); }),
-          slow && list("pr", "closed", "number,title,state,author,headRefName,url,mergedAt,closedAt,labels").then((closed) => { r.closedListed = true; r.closed = closed.map((pr) => ({ ...pr, updatedAt: pr.mergedAt || pr.closedAt })); }),
+          slow && list("pr", "closed", "number,title,state,author,headRefName,isCrossRepository,url,mergedAt,closedAt,labels").then((closed) => { r.closedListed = true; r.closed = closed.map((pr) => ({ ...pr, updatedAt: pr.mergedAt || pr.closedAt })); }),
           slow && list("issue", "open", "number,title,author,labels,updatedAt,url,state").then((issues) => { r.issues = issues; r.issuesListed = true; r.issuesError = null; }, (e) => { r.issuesError = explain(e).body; }),
           slow && this.readme(r),
         ]);
@@ -241,19 +252,21 @@ export default class Origin extends View {
 
   // git names the worktrees at once; daft's facts about them take seconds in a large repository.
   readTrees(r, cx) {
-    if (!r.folder) return;
-    r.reading = this;
+    r.reading = this; r.treesNext = Infinity; // a change to them meanwhile makes it 0
     cx.spawn(async (cx) => {
       const from = Date.now();
       try {
-        const listed = await this.call(r.on, "git", ["worktree", "list", "--porcelain"], { cwd: r.folder });
-        r.trees = worktrees(listed, r.facts); cx.notify();
+        r.daft ||= await this.call(r.on, "daft", ["--version"]).then(() => true, (e) => !e.missing);
+        if (!r.folder) return;
+        await this.relist(r); cx.notify();
+        if (!r.daft) return; // the worktrees, not their facts
         r.facts = JSON.parse(await this.call(r.on, "daft", ["list", "--columns=-pr", "--format", "json"], { cwd: r.folder, timeout: 60000 }));
-        r.trees = worktrees(listed, r.facts); r.daft = true;
-      } catch (e) { if (e.missing) r.daft = false; } // without daft: the worktrees, not their facts
-      finally { r.reading = null; r.treesNext = Date.now() + Math.max(30000, 10 * (Date.now() - from)); cx.notify(); }
+        await this.relist(r);
+      } catch {} // it's asked again
+      finally { r.reading = null; r.treesRead = true; if (r.treesNext === Infinity) r.treesNext = Date.now() + Math.max(30000, 10 * (Date.now() - from)); cx.notify(); }
     });
   }
+  async relist(r) { r.trees = worktrees(await this.call(r.on, "git", ["worktree", "list", "--porcelain"], { cwd: r.folder }), r.facts); }
 
   loadProjects(on, cx) {
     if (this.projectsOn !== on) {
@@ -378,13 +391,13 @@ export default class Origin extends View {
 
   // daft makes the worktree, on a fork's branch too, and runs the repository's setup hooks.
   openTree(r, pr, cx) {
-    if (this.busy) return;
+    if (!this.idle(r)) return;
     this.busy = { number: pr.number, text: "Making its worktree" }; delete this.notes[pr.number];
     cx.spawn(async (cx) => {
       try {
         const before = new Set(r.trees.map((w) => w.path));
         await this.call(r.on, "daft", ["go", `pr:${pr.number}`], { cwd: r.folder, timeout: HOOKS });
-        r.trees = worktrees(await this.call(r.on, "git", ["worktree", "list", "--porcelain"], { cwd: r.folder }), r.facts); r.treesNext = 0;
+        await this.relist(r); r.treesNext = 0;
         const tree = r.trees.find((w) => !before.has(w.path)) ?? r.trees.find((w) => w.branch === pr.headRefName);
         if (!tree) throw new Error("daft finished, but there's no worktree on this branch.");
         if (this.r === r) this.openSpace(tree);
@@ -395,7 +408,7 @@ export default class Origin extends View {
   }
 
   act(r, pr, act, cx) {
-    if (this.busy) return;
+    if (!this.idle(r)) return;
     this.busy = { number: pr.number, text: { merge: "Merging", ready: "Marking as ready", base: "Changing the base" }[act.kind] };
     this.confirm = null; delete this.notes[pr.number];
     cx.spawn(async (cx) => {
@@ -416,6 +429,87 @@ export default class Origin extends View {
       canDelete: !pr.isCrossRepository && !r.repo.deleteBranchOnMerge, deleteBranch: !pr.isCrossRepository && !r.repo.deleteBranchOnMerge && !others.length,
     };
   }
+
+  // ---- daft's own commands, one at a time in a repository for all the panes that show it
+
+  idle(r) { return !this.busy && !r.work?.by; }
+
+  // `says`: what it's doing, what it did, and that it couldn't. `quiet`: when all went well there's nothing to tell.
+  daft(r, args, says, cx, { cwd = r.folder, quiet, after } = {}) {
+    if (!this.idle(r)) return;
+    this.ask = null; r.work = { by: this, text: says[0] };
+    cx.spawn(async (cx) => {
+      let work;
+      try {
+        const out = await exec("daft", args, { cwd, on: r.on, timeout: HOOKS }), { sum, lines } = daftSays(out);
+        work = { lines, state: lines.some((l) => l.state === "fail") ? "fail" : out.code ? "skip" : "pass", text: sum ?? says[out.code ? 2 : 1] };
+        if (out.code === 0) await after?.(cx);
+        if (r.folder) await this.relist(r);
+      } catch (e) { work = { lines: [{ state: "fail", text: String(e?.message ?? e) }], state: "fail", text: says[2] }; }
+      r.work = quiet && !work.lines.length ? null : work;
+      r.treesNext = this.projectsAt = 0;
+      cx.notify();
+    });
+    cx.notify();
+  }
+  update(r, tree, cx) { this.daft(r, ["update", tree.branch], [`Updating ${tree.branch}`, `Updated ${tree.branch}`, `Couldn't update ${tree.branch}`], cx); }
+
+  // Opens a question about a repository at the bottom of the pane, and finds out what it has to say.
+  question(r, kind, cx, more = {}) {
+    const ask = this.ask = { r, kind, ...more };
+    this.confirm = null;
+    if (kind === "start") { this.field.set_value(more.name ?? ""); this.field.focus(); }
+    if (kind === "clone") cx.spawn(async (cx) => {
+      const [paths, home, ssh] = await Promise.all([
+        this.call(r.on, "daft", ["repo", "list", "--format", "json"]).then((out) => JSON.parse(out).filter((p) => !p.removed_at && p.worktrees).map((p) => p.path), () => []),
+        this.call(r.on, "sh", ["-c", 'printf %s "$HOME"']).catch(() => ""),
+        this.call(r.on, "gh", ["config", "get", "git_protocol", "-h", "github.com"]).then((out) => out.trim() === "ssh", () => false),
+      ]);
+      const name = r.repo?.nameWithOwner ?? r.name, folder = usualFolder(paths) ?? home;
+      Object.assign(ask, { home, url: ssh ? `git@github.com:${name}.git` : `https://github.com/${name}.git` });
+      if (this.ask === ask) { this.field.set_value(home && folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder); this.field.focus(); }
+      cx.notify();
+    });
+    if (kind === "prune" || kind === "sync") cx.spawn(async (cx) => {
+      try { ask.gone = (await this.call(r.on, "sh", ["-c", GONE], { cwd: r.folder })).split("\n").filter(Boolean); } catch (e) { ask.error = explain(e).body; }
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  // The folder typed for a clone, in full.
+  into() { return this.field.value().trim().replace(/^~(?=\/|$)/, this.ask.home).replace(/(.)\/+$/, "$1"); }
+  ready() {
+    const { kind, r, gone, url } = this.ask;
+    return this.idle(r) && ({ start: () => Boolean(this.field.value().trim()), clone: () => Boolean(url) && this.into().startsWith("/"), prune: () => Boolean(gone), sync: () => Boolean(gone) }[kind]?.() ?? true);
+  }
+  answer(cx) {
+    if (!this.ask || !this.ready()) return;
+    const { kind, r, tree, url } = this.ask, typed = this.field.value().trim(), base = mainOf(r), short = tree?.branch ?? tree?.path.split("/").pop();
+    this.field.blur();
+    if (kind === "start") this.daft(r, ["start", "--", typed, ...(base ? [base] : [])], [`Making ${typed}`, `Made ${typed}`, `Couldn't make ${typed}`], cx, { quiet: true, after: async () => {
+      await this.relist(r);
+      const made = r.trees.find((w) => w.branch === typed);
+      if (made && this.r === r) this.openSpace(made);
+    } });
+    if (kind === "clone") {
+      const into = this.into(), name = url.slice(url.lastIndexOf("/") + 1, -4), place = `${into === "/" ? "" : into}/${name}`;
+      // The same record goes on as the clone's, so nothing it has loaded is asked again.
+      this.daft(r, ["clone", "--", url], [`Cloning ${name}`, `Cloned ${name}`, `Couldn't clone ${name}`], cx, { cwd: into, quiet: true, after: (cx) => {
+        r.folder = place; this.repos.set(JSON.stringify([r.on, place]), r);
+        for (const space of Object.keys(this.pins)) if (this.pins[space] === r.name) this.pins[space] = place;
+        localStorage.setItem("pins", JSON.stringify(this.pins));
+        if (this.r === r && !this.open) this.go({ tab: "worktrees" }, cx);
+      } });
+    }
+    // Never with --force, so daft refuses what isn't safely on GitHub. --local: the branch there stays.
+    if (kind === "remove") this.daft(r, ["remove", "--local", tree.path], [`Removing ${short}`, `Removed ${short}`, `Couldn't remove ${short}`], cx);
+    if (kind === "update") this.daft(r, ["update", "--all"], ["Updating the worktrees", "Updated", "Couldn't update"], cx);
+    if (kind === "prune") this.daft(r, ["prune"], ["Pruning", "Nothing to prune", "Couldn't prune"], cx);
+    if (kind === "sync") this.daft(r, ["sync"], ["Syncing with GitHub", "In sync", "Couldn't sync"], cx);
+  }
+
+  openIn(tree) { const on = tree ? this.spacesOn(tree) : []; return on.length ? `${on.map((s) => s.name).join(", ")} ${on.length === 1 ? "is" : "are"} open in it.` : ""; }
 
   // ---- pieces
 
@@ -494,15 +588,15 @@ export default class Origin extends View {
   next(r, pr, t, ask) {
     const why = blocker(pr), ways = methods(r.repo), id = `next-${pr.number}`;
     if (!canWrite(r.repo)) return [];
-    if (pr.isDraft) return [this.button(id, "Ready for review", t, { disabled: this.busy, onClick: (cx) => ask(cx, { kind: "ready" }) })];
+    if (pr.isDraft) return [this.button(id, "Ready for review", t, { disabled: !this.idle(r), onClick: (cx) => ask(cx, { kind: "ready" }) })];
     if (why || !ways.length) return [this.button(id, why ?? "Merging is off", t, { disabled: true })];
-    return [this.button(id, ways[0].label, t, { primary: !this.busy, disabled: this.busy, onClick: (cx) => ask(cx, this.askMerge(r, pr, ways[0])) })];
+    return [this.button(id, ways[0].label, t, { primary: this.idle(r), disabled: !this.idle(r), onClick: (cx) => ask(cx, this.askMerge(r, pr, ways[0])) })];
   }
 
   worktreeButtons(r, pr, t) {
     const tree = treeFor(pr, r.trees);
     if (tree) return this.chips(tree, `tree-${pr.number}`, t);
-    return r.daft ? [this.button(`tree-${pr.number}`, "Open in a worktree", t, { disabled: this.busy, onClick: (cx) => this.openTree(r, pr, cx) })] : [];
+    return r.folder && r.daft ? [this.button(`tree-${pr.number}`, "Open in a worktree", t, { disabled: !this.idle(r), onClick: (cx) => this.openTree(r, pr, cx) })] : [];
   }
 
   note(pr, t) {
@@ -555,20 +649,41 @@ export default class Origin extends View {
           .children(this.next(r, pr, t, (cx, confirm) => this.pick("prs", pr, cx, confirm)))))));
   }
 
-  treeRow(r, tree, t) {
-    const f = tree.facts, files = uncommitted(tree), past = r.closed.find((pr) => pr.headRefName === tree.branch), pushed = f?.remote_ahead === 0;
+  // `own`: in the list of worktrees, where it can be updated and removed too.
+  treeRow(r, tree, t, own) {
+    const f = tree.facts, files = uncommitted(tree), main = Boolean(tree.branch) && tree.branch === mainOf(r), pushed = f?.remote_ahead === 0, idle = this.idle(r);
+    const past = main ? null : r.closed.find((pr) => treeFor(pr, [tree])), open = r.prs.find((pr) => treeFor(pr, [tree]));
     const facts = [
+      main ? "Default branch" : f?.is_sandbox ? "Throwaway" : null,
+      open ? div().id(`wt-pr-${open.number}`).cursor_pointer().text_color(t.foreground).hover((s) => s.underline()).tooltip(open.title).accessibility_label(`Read pull request ${open.number}`).on_click((_e, cx) => this.pick("prs", open, cx)).child(`#${open.number}`) : null,
       files ? div().text_color(t.ansi3).child(`${plural(files, "file")} uncommitted`) : null,
       f && (f.ahead || f.behind) ? `${f.ahead ? `${f.ahead} ahead` : "No commits yet"}${f.behind ? `, ${f.behind} behind` : ""}` : null,
       past ? `${past.mergedAt ? "Merged" : "Closed"} #${past.number}` : pushed ? "Pushed" : f?.remote_ahead ? `${f.remote_ahead} not pushed` : null,
+      f?.remote_behind ? `${f.remote_behind} to pull` : null,
       f?.last_commit_age ?? null,
     ].filter(Boolean);
-    const create = r.repo && pushed && f.ahead > 0 && !past?.mergedAt;
+    const create = r.repo && pushed && f.ahead > 0 && !open && !past?.mergedAt;
     return h_flex().id(`wt-${tree.path}`).flex_none().flex_wrap().px(8).py(7).gap(10).items_center()
-      .child(h_flex().flex_1().min_w(170).gap(10).items_start().child(div().pt(1).flex_none().child(icon("branch", 15, t.muted)))
+      .child(h_flex().flex_1().min_w(own ? 150 : 170).gap(10).items_start().child(div().pt(1).flex_none().child(icon("branch", 15, t.muted)))
         .child(v_flex().flex_1().min_w(0).gap(3).child(div().font_family(mono()).text_size(12).child(tree.branch ?? tree.path.split("/").pop()))
-          .child(h_flex().flex_wrap().gap(8).text_size(11.5).text_color(t.muted).children(f || r.daft === false ? facts : [...facts, this.bar(150, t, 8).mt(4)]))))
-      .child(h_flex().flex_none().gap(6).when(create, (e) => e.child(this.button(`create-${tree.path}`, "Create PR", t, { onClick: (cx) => cx.open_url(compareUrl(r.repo, tree.branch)) }))).children(this.chips(tree, `wt-${tree.path}`, t)));
+          .child(h_flex().flex_wrap().gap(8).text_size(11.5).text_color(t.muted).children(f || r.daft === false || r.treesRead ? facts : [...facts, this.bar(150, t, 8).mt(4)]))))
+      .child(h_flex().flex_none().gap(6).when(create, (e) => e.child(this.button(`create-${tree.path}`, "Create PR", t, { onClick: (cx) => cx.open_url(compareUrl(r.repo, tree.branch)) }))).children(this.chips(tree, `wt-${tree.path}`, t))
+        .when(Boolean(own && r.daft), (e) => e
+          .child(tree.branch && typeof f?.remote_ahead === "number" ? this.iconButton(`update-${tree.path}`, "pull", `Update ${tree.branch} from GitHub`, t, (cx) => this.update(r, tree, cx), { off: !idle }) : div().size(26))
+          .child(main ? div().size(26) : this.iconButton(`remove-${tree.path}`, "trash", files ? `${plural(files, "file")} uncommitted, so it can't be removed` : "Remove this worktree", t, (cx) => this.question(r, "remove", cx, { tree }), { off: !idle || files }))));
+  }
+
+  // Every worktree of the repository, and what daft does with all of them.
+  treeList(r, t) {
+    const here = treeOf(this.cwd, r.trees), main = mainOf(r), idle = this.idle(r);
+    const others = ranked(r.trees.filter((w) => w !== here), (w) => (w.branch && w.branch === main ? 0 : this.spacesOn(w).length ? 1 : 2));
+    const action = (kind, label) => this.button(`daft-${kind}`, label, t, { disabled: !idle, onClick: (cx) => this.question(r, kind, cx) });
+    return v_flex().flex_1().min_h(0)
+      .when(Boolean(r.daft), (e) => e.child(h_flex().flex_none().flex_wrap().px(this.narrow ? 8 : 16).pt(12).pb(6).gap(6).items_center().child(action("start", "New branch")).child(div().flex_1()).child(action("update", "Update all")).child(action("prune", "Prune")).child(action("sync", "Sync"))))
+      .child(v_flex().id("origin-trees").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6).gap(2)
+        .when(Boolean(here), (e) => e.child(this.heading("This worktree", "", t)).child(this.treeRow(r, here, t, true)).child(div().h(8).flex_none()))
+        .when(others.length > 0, (e) => e.when(Boolean(here), (e) => e.child(this.heading("Others", others.length, t))).children(others.map((w) => this.treeRow(r, w, t, true))))
+        .when(!r.trees.length, (e) => e.child(r.treesRead ? div().p(8).text_color(t.muted).child("No worktrees") : this.waiting("worktrees", t))));
   }
 
   prList(r, t) {
@@ -577,7 +692,7 @@ export default class Origin extends View {
     const taken = new Set(r.prs.map((pr) => treeFor(pr, r.trees)).filter(Boolean));
     const rank = (w) => (w === here ? 0 : this.spacesOn(w).length ? 1 : 2);
     const known = r.repo || r.error || r.facts.length; // which branch is the default one
-    const trees = !known ? [] : r.trees.filter((w) => !taken.has(w) && !w.facts?.is_default_branch && (!r.repo || w.branch !== r.repo.defaultBranchRef.name)).map((w) => [rank(w), w]).sort((a, b) => a[0] - b[0]).map(([, w]) => w);
+    const trees = !known ? [] : ranked(r.trees, rank).filter((w) => !taken.has(w) && !w.facts?.is_default_branch && (!r.repo || w.branch !== r.repo.defaultBranchRef.name));
     const running = others.filter((pr) => overall(pr.checks) === "pending").length, failing = others.filter((pr) => overall(pr.checks) === "fail").length;
     const loading = !r.listed && !r.error; // an empty list that never arrived isn't "none"
     return v_flex().id("origin-list").flex_1().min_h(0).overflow_y_scrollbar().px(8).py(6).gap(2)
@@ -666,7 +781,7 @@ export default class Origin extends View {
           .when(d.state === "OPEN", (e) => e.child(line(this.stateIcon(why === "Checking" ? "pending" : clash ? "fail" : why ? "skip" : "pass", t, 14))
             .child(div().flex_1().min_w(0).child(why === "Checking" ? "Checking if it can be merged" : clash ? "Can't be merged" : why ? "Can't be merged yet" : "Can be merged"))
             .when(why !== "Checking", (e) => e.child(div().flex_none().max_w(220).truncate().text_color(t.muted).child(clash ? `Conflicts with ${d.baseRefName}` : why ?? `No conflicts with ${d.baseRefName}`)))))
-          .when(local && d.state === "OPEN" && (Boolean(tree) || Boolean(r.daft)), (e) => e.child(line(icon("worktree", 14, t.muted))
+          .when(local && d.state === "OPEN" && (Boolean(tree) || Boolean(r.folder && r.daft)), (e) => e.child(line(icon("worktree", 14, t.muted))
             .child(div().flex_1().min_w(0).child(!tree ? "Not in a worktree" : files === null ? "In a worktree" : files ? `In a worktree, ${plural(files, "file")} uncommitted` : "In a worktree, nothing uncommitted")).children(this.worktreeButtons(r, d, t))))
           .child(line(icon("user", 14, t.muted)).child(div().flex_1().min_w(0).when(!assigned.length, (e) => e.text_color(t.muted)).child(assigned.length ? `Assigned to ${assigned.join(", ")}` : "No one assigned")))
           .child(line(icon("eye", 14, t.muted)).child(asked.length ? h_flex().flex_1().min_w(0).flex_wrap().py(7).gap(12).children(asked.map(({ name, state }) => {
@@ -683,7 +798,16 @@ export default class Origin extends View {
           .when(!said.length, (e) => e.child(div().text_color(t.muted).child("No comments yet")))
           .children(said.map((c, i) => v_flex().gap(8).when(i > 0, (e) => e.pt(12).border_t(1).border_color(t.border)).child(this.byline(c, t))
             .when(Boolean(c.body?.trim()), (e) => e.child(this.text(`said-${d.url}-${i}`, c.body))).children((c.threads ?? []).map((th) => this.thread(th, t)))))))
-      .when(local && (d.state === "OPEN" || Boolean(this.notes[number])), (e) => e.child(this.confirm ? this.confirmView(r, d, t) : this.footer(r, d, t)));
+      .when(local && (d.state === "OPEN" || Boolean(this.notes[number])), (e) => e.child(this.confirm ? this.confirmView(r, d, t) : this.footer(r, d, t)))
+      .when(!pr && !repo && d.state === "OPEN" && Boolean(r?.folder && r.daft) && !this.ask, (e) => e.child(this.issueFooter(r, d, t)));
+  }
+
+  // An issue's branch: go to its worktree, or start it.
+  issueFooter(r, issue, t) {
+    const name = branchFor(issue), tree = r.trees.find((w) => w.branch === name);
+    return h_flex().flex_none().px(16).py(11).gap(8).items_center().border_t(1).border_color(t.border).child(icon("branch", 14, t.muted))
+      .child(div().flex_1().min_w(0).truncate().font_family(mono()).text_size(12).text_color(tree ? t.foreground : t.muted).child(tree ? name : "No branch yet"))
+      .children(tree ? this.chips(tree, `issue-${issue.number}`, t) : [this.button("issue-start", "Start a branch", t, { primary: this.idle(r), disabled: !this.idle(r), onClick: (cx) => this.question(r, "start", cx, { name }) })]);
   }
 
   text(id, body) { return TextView.markdown(id, body).selectable(true).on_link_click((url, cx) => { if (isWeb(url)) cx.open_url(url); }); }
@@ -723,6 +847,47 @@ export default class Origin extends View {
             .when(extra.length > 0, (e) => e.child(this.iconButton("more", "chevron-down", "More ways to merge", t, (cx) => { this.more = !this.more; cx.notify(); }))))));
   }
 
+  // A question of one of daft's commands, below whatever is shown.
+  askView(t) {
+    const { kind, r, tree, gone, error, home, url } = this.ask, main = mainOf(r) ?? "the default branch", name = url?.slice(url.lastIndexOf("/") + 1, -4);
+    const says = (text, color = t.muted) => div().text_size(12).text_color(color).child(text);
+    const field = (label) => h_flex().id("origin-field").h(32).px(10).items_center().rounded(7).border_1().border_color(t.border).bg(t.background).cursor_text().accessibility_label(label).on_mouse_down("left", () => this.field.focus())
+      .child(div().flex_1().min_w(0).font_family(mono()).text_size(12).child(Input.new(this.field).h_full().text_color(t.foreground)));
+    const left = (branch) => {
+      const w = r.trees.find((w) => w.branch === branch), files = uncommitted(w), merged = r.closed.find((pr) => pr.mergedAt && !pr.isCrossRepository && pr.headRefName === branch);
+      return v_flex().flex_none().gap(1).child(h_flex().gap(8).items_center().child(icon("branch", 12, t.muted)).child(div().min_w(0).truncate().font_family(mono()).text_size(12).child(branch))
+        .child(div().flex_none().text_size(11.5).text_color(files ? t.ansi3 : t.muted).child(files ? `${plural(files, "file")} uncommitted, so it stays` : merged ? `Merged #${merged.number}` : ""))).children([this.openIn(w)].filter(Boolean).map((text) => div().pl(20).child(says(text))));
+    };
+    const goners = () => [
+      error ? says(error, red(t)) : !gone ? v_flex().id("waiting-gone").accessibility_label("Looking for branches deleted on GitHub").gap(9).child(this.bar(260, t)).child(this.bar(180, t))
+        : says(gone.length ? "Deleted on GitHub. daft removes the ones that are merged, with their worktrees, and keeps the rest:" : "No branch here was deleted on GitHub, so nothing goes."),
+      ...(gone?.length ? [v_flex().id("origin-gone").max_h(150).overflow_y_scrollbar().gap(6).children(gone.map(left))] : []),
+    ];
+    const [title, yes, body] = {
+      start: () => ["New branch", "Create branch", () => [field("Name of the branch"), says(`From ${main}. daft makes its worktree, and a space opens in it.`)]],
+      clone: () => [`Clone ${r.repo?.nameWithOwner ?? r.name}?`, "Clone", () => [url ? field("Folder to clone into") : this.bar(220, t).my(11), says(url ? `daft makes ${`${this.into()}/${name}`.replace(home, "~")}, with a worktree for ${main}.` : "Finding where your other repositories are")]],
+      remove: () => [`Remove the worktree ${tree.branch ?? tree.path.split("/").pop()}?`, "Remove", () => [says(`daft runs its clean-up steps, then deletes the worktree${tree.branch ? " and the local branch. A branch on GitHub stays" : ""}. It refuses if work would be lost.`), ...[this.openIn(tree)].filter(Boolean).map((text) => says(text, t.foreground))]],
+      update: () => ["Update all the worktrees?", "Update all", () => [says("daft pulls what's new on GitHub into each one. Those with uncommitted files, or with commits that GitHub doesn't have, stay as they are.")]],
+      prune: () => ["Prune merged branches?", "Prune", goners],
+      sync: () => ["Sync with GitHub?", "Sync", () => [...goners(), says("Then it pulls what's new on GitHub into the other worktrees. Those with uncommitted files stay as they are.")]],
+    }[kind]();
+    const ready = this.ready();
+    return v_flex().id("origin-ask").flex_none().px(16).py(14).gap(11).border_t(1).border_color(t.border).bg(t.surface).on_key_down((e, cx) => { if (e.key === "escape") { this.ask = null; cx.stop_propagation(); cx.notify(); } })
+      .child(div().text_size(14).font_semibold().child(title)).children(body())
+      .child(h_flex().gap(8).child(this.button("ask-yes", yes, t, { primary: ready, disabled: !ready, onClick: (cx) => this.answer(cx) }))
+        .child(this.button("ask-no", "Cancel", t, { onClick: (cx) => { this.ask = null; cx.notify(); } })));
+  }
+
+  // What daft is doing in the repository, then what it said.
+  workView(r, t) {
+    const { by, text, state, lines = [] } = r.work;
+    return v_flex().id("origin-work").flex_none().px(16).py(9).gap(8).border_t(1).border_color(t.border)
+      .child(h_flex().min_h(26).gap(9).items_center().child(this.stateIcon(by ? "pending" : state, t, 15)).child(div().flex_1().min_w(0).font_medium().child(text))
+        .when(!by, (e) => e.child(this.iconButton("work-close", "x", "Close", t, (cx) => { r.work = null; cx.notify(); }))))
+      .when(lines.length > 0, (e) => e.child(v_flex().id("origin-said").max_h(190).overflow_y_scrollbar().pb(4).gap(6).children(lines.map((l) => h_flex().flex_none().gap(9).items_start().text_size(12)
+        .child(div().pt(1).pl(1).flex_none().child(this.stateIcon(l.state, t, 13))).child(div().flex_1().min_w(0).text_color(l.state === "fail" ? red(t) : t.muted).child(l.text))))));
+  }
+
   confirmView(r, pr, t) {
     const c = this.confirm, failing = count(pr.checks, "fail"), blocked = c.kind === "merge" ? blocker(pr) : null;
     const title = { merge: () => `${c.method.label} #${pr.number} into ${pr.baseRefName}?`, ready: () => `Mark #${pr.number} as ready for review?`, base: () => `Change the base of #${pr.number} from ${pr.baseRefName} to ${c.base}?` }[c.kind]();
@@ -732,11 +897,11 @@ export default class Origin extends View {
       .child(Checkbox.new(`confirm-${key}`).checked(c[key]).accessibility_label(label).on_change((on, cx) => { c[key] = on; cx.notify(); }).mt(2).size(15).flex().flex_none().items_center().justify_center().rounded(4).border_1().cursor_pointer()
         .border_color(c[key] ? t.accent : t.muted).bg(c[key] ? t.accent : t.background).children(c[key] ? [icon("check", 11, t.accent_foreground)] : []))
       .child(v_flex().id(`confirm-${key}-text`).flex_1().min_w(0).gap(1).cursor_pointer().on_click((_e, cx) => { c[key] = !c[key]; cx.notify(); }).child(label).child(says(sub)));
-    const merge = c.kind === "merge", on = merge && c.tree ? this.spacesOn(c.tree) : [];
+    const merge = c.kind === "merge";
     return v_flex().flex_none().px(16).py(14).gap(11).border_t(1).border_color(t.border).bg(t.surface)
       .child(div().text_size(14).font_semibold().child(title))
       .when(merge && failing > 0, (e) => e.child(says(`${plural(failing, "check")} failing.`, red(t))))
-      .when(merge && Boolean(c.tree), (e) => e.child(box("removeTree", "Remove its worktree", on.length ? `${on.map((s) => s.name).join(", ")} ${on.length === 1 ? "is" : "are"} open in it.` : "daft runs its clean-up steps, then deletes the worktree and the local branch.")))
+      .when(merge && Boolean(c.tree), (e) => e.child(box("removeTree", "Remove its worktree", this.openIn(c.tree) || "daft runs its clean-up steps, then deletes the worktree and the local branch.")))
       .when(merge && Boolean(c.keep), (e) => e.child(says(`Its worktree stays: ${c.keep}.`)))
       .when(merge && c.canDelete, (e) => e.child(box("deleteBranch", "Delete the branch on GitHub", c.others.length ? `${c.others.map((p) => `#${p.number}`).join(", ")} ${c.others.length === 1 ? "is" : "are"} based on it.` : pr.headRefName)))
       .when(merge && r.repo.deleteBranchOnMerge && !pr.isCrossRepository, (e) => e.child(says("GitHub deletes its branch after the merge.")))
@@ -826,7 +991,7 @@ export default class Origin extends View {
 
   header(t) {
     const r = this.r, open = this.open, list = !open && (this.all || r === null), [owner, name] = (open?.repo ?? r?.repo?.nameWithOwner ?? r?.name ?? `/${r?.folder.split("/").pop() ?? ""}`).split("/");
-    const url = open ? (this.detail ?? open.item).url : !list && r?.repo ? `${r.repo.url}${{ issues: "/issues", about: "" }[this.tab] ?? "/pulls"}` : null;
+    const url = open ? (this.detail ?? open.item).url : !list && r?.repo ? `${r.repo.url}${{ issues: "/issues", about: "", worktrees: "/branches" }[this.shown()] ?? "/pulls"}` : null;
     const slash = () => div().flex_none().text_color(t.muted).child("/");
     const crumb = (id, said, says, to) => Button.new(id).h(24).px(4).flex().min_w(0).items_center().rounded(5).cursor_pointer().text_color(t.muted).accessibility_label(says).tooltip(says).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => { this.at = 0; this.go({ open: null, detail: null, ...to() }, cx); }).child(div().truncate().child(said));
@@ -837,6 +1002,7 @@ export default class Origin extends View {
           : [div().flex_1().min_w(0).pl(4).truncate().font_semibold().child(name)])];
     return h_flex().h(42).flex_none().px(8).gap(2).items_center().text_size(14).when(Boolean(open), (e) => e.border_b(1).border_color(t.border))
       .child(h_flex().flex_1().min_w(0).pl(list || (r === undefined && !open) ? 8 : 4).items_center().children(title)) // the owner's button has its own 4
+      .when(!open && !list && Boolean(r && !r.folder && r.daft), (e) => e.child(div().flex_none().mr(4).child(this.button("clone", "Clone", t, { disabled: !this.idle(r), onClick: (cx) => this.question(r, "clone", cx) }))))
       .when(Boolean(open), (e) => e.child(this.iconButton("copy", this.copied ? "check" : "link", "Copy link", t, (cx) => {
         cx.write_to_clipboard(url); this.copied = true; cx.notify(); cx.timer.after(1500, (cx) => { this.copied = false; cx.notify(); });
       })))
@@ -853,21 +1019,26 @@ export default class Origin extends View {
       }, { spin: Boolean(r?.loading || this.inboxLoading) }));
   }
 
+  // A repository that isn't cloned here has no worktrees to show.
+  shown() { return this.tab === "worktrees" && this.r && !this.r.folder ? "prs" : this.tab; }
+
   tabs(t) {
     const r = this.r, list = this.all || r === null, issues = r?.repo?.issues?.totalCount, sum = this.inbox && GROUPS.reduce((n, [id]) => n + this.inbox[id].length, 0);
-    const names = list ? { prs: "Projects", foryou: NAMES.foryou } : NAMES, broken = Boolean(r?.error); // no count is coming then
-    const counts = { prs: list ? (this.projects && this.away ? this.listed().length : undefined) : r?.listed ? r.prs.length : broken ? undefined : null, issues: issues ?? (broken ? undefined : null), foryou: sum ?? (this.inboxError ? undefined : null) };
+    const names = list ? { prs: "Projects", foryou: NAMES.foryou } : r && !r.folder ? { ...NAMES, worktrees: undefined } : NAMES, broken = Boolean(r?.error); // no count is coming then
+    const counts = { prs: list ? (this.projects && this.away ? this.listed().length : undefined) : r?.listed ? r.prs.length : broken ? undefined : null, worktrees: r?.trees.length || (r?.treesRead ? 0 : null), issues: issues ?? (broken ? undefined : null), foryou: sum ?? (this.inboxError ? undefined : null) };
     if (list) counts.prs ??= null;
-    return h_flex().h(38).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border).children(Object.entries(names).map(([id, label]) => {
-      const on = id === "foryou" ? this.tab === id : list ? this.tab !== "foryou" : this.tab === id;
+    return h_flex().h(38).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border).children(Object.entries(names).filter(([, label]) => label).map(([id, label]) => {
+      const on = id === "foryou" ? this.tab === id : list ? this.tab !== "foryou" : this.shown() === id, small = this.narrow && !on && !list;
       return Button.new(`tab-${id}`).h(26).pl(9).pr(counts[id] === undefined ? 9 : 6).gap(6).flex().min_w(0).when(id !== "prs", (e) => e.flex_none()).items_center().rounded(6).cursor_pointer().text_size(12).font_medium().bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { if (on) return; localStorage.setItem("tab", id); this.go({ tab: id }, cx); }).child(div().min_w(0).truncate().child(label)).when(counts[id] !== undefined, (e) => e.child(this.pill(counts[id], t)));
+        .on_click((_e, cx) => { if (on) return; localStorage.setItem("tab", id); this.go({ tab: id }, cx); }).accessibility_label(label).when(Boolean(small), (e) => e.tooltip(label)).child(small ? icon(GLYPHS[id], 14, t.muted) : div().min_w(0).truncate().child(label)).when(counts[id] !== undefined, (e) => e.child(this.pill(counts[id], t)));
     }));
   }
 
   // The toggle named the tab it opened this copy in, since a pane isn't told its own id. Name it,
   // and give back what it has past its width of the half a split takes.
-  fit(size) {
+  fit(size, cx) {
+    const narrow = size.width / settings().zoom < NARROW;
+    if (narrow !== Boolean(this.narrow)) { this.narrow = narrow; cx.notify(); }
     const tab = shared("origin.fit"), mine = tab && panes().find((p) => p.mod === MOD && p.tab === tab);
     if (!mine) return;
     setShared("origin.fit", null);
@@ -881,12 +1052,13 @@ export default class Origin extends View {
     this.tick(cx);
     const t = theme(), r = this.r;
     this.byTree = r ? this.spacesByTree() : new Map();
-    return v_flex().id("origin").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).on_size_change((size) => this.fit(size))
+    return v_flex().id("origin").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).on_size_change((size, cx) => this.fit(size, cx))
       .on_mouse_down("back", (_e, cx) => this.travel("past", cx)).on_mouse_down("forward", (_e, cx) => this.travel("future", cx))
       .child(this.header(t))
       .when(Boolean(this.open), (e) => e.child(this.detailView(t)))
       .when(!this.open, (e) => e.child(this.tabs(t)).child(this.tab === "foryou" ? this.forYou(t)
-        : r === null || this.all ? this.picker(t) : r === undefined ? v_flex().px(8).py(6).child(this.waiting("pull requests", t)) : this.tab === "issues" ? this.issueList(r, t) : this.tab === "about" ? this.aboutView(r, t) : this.prList(r, t)));
+        : r === null || this.all ? this.picker(t) : r === undefined ? v_flex().px(8).py(6).child(this.waiting("pull requests", t)) : { worktrees: () => this.treeList(r, t), issues: () => this.issueList(r, t), about: () => this.aboutView(r, t) }[this.shown()]?.() ?? this.prList(r, t)))
+      .children(this.ask ? [this.askView(t)] : r?.work && !this.all && !this.open?.repo ? [this.workView(r, t)] : []);
   }
 }
 

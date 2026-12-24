@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, reviewers, conversation, absolute, unpictured, cut, isWeb } from "../mods/origin/lib.js";
+import { checks, overall, blocker, methods, repoFolder, worktrees, treeOf, treeFor, keeps, compareUrl, carryOut, span, ago, visit, step, githubRepo, countsQuery, countsFrom, toggled, labelColors, isDark, isName, notHere, withClones, reviewers, conversation, absolute, unpictured, cut, isWeb, usualFolder, branchFor, daftSays } from "../mods/origin/lib.js";
 
 const run = (name, conclusion, startedAt = "2026-01-01T00:00:00Z", status = "COMPLETED") => ({ __typename: "CheckRun", name, conclusion, startedAt, status });
 
@@ -189,4 +189,41 @@ test("an odd text can't hold up the pane, and only web and mail links open", () 
   assert.ok(performance.now() - from < 1000);
   for (const url of ["https://a.b", "http://a.b", "MAILTO:a@b.c"]) assert.ok(isWeb(url));
   for (const url of ["file:///Applications/Calculator.app", "vscode://x", "javascript:alert(1)", "//a.b", " https://a.b", "a.md"]) assert.ok(!isWeb(url));
+});
+
+test("a clone goes where the others are, and an issue's branch is named after it", () => {
+  assert.equal(usualFolder(["/me/code/a", "/tmp/x", "/me/code/b"]), "/me/code");
+  assert.equal(usualFolder([]), null);
+  assert.equal(branchFor({ number: 3, title: "The list is empty!" }), "3-the-list-is-empty");
+  assert.equal(branchFor({ number: 3, title: "רשימה" }), "issue-3");
+  assert.equal(branchFor({ number: 3, title: "--fork $(rm) ../x" }), "3-fork-rm-x");
+  assert.ok(branchFor({ number: 3, title: "word ".repeat(40) }).length <= 50);
+});
+
+test("what daft says is told without the terminal's part", () => {
+  const sync = daftSays({
+    code: 1,
+    stdout: "Pruning origin\nURL: x\n * — pruned feat/merged — removed worktree, local branch, remote tracking branch\nPruned 1 branch, removed 1 worktree\nUpdating from origin\n * ✓ up to date feat/behind\n * ⊘ skipped feat/dirty\n * ✗ failed feat/gone\n * ✓ updated ✦ main\n   Updating 6a..93\n   Fast-forward\n",
+    stderr: "warning: Skipping feat/gone: remote branch is gone but the local branch is not merged into main (use --force to delete anyway)\nwarning: Skipped 1 gone-but-unmerged branch (use --force to delete): feat/gone\nwarning: Skipping 'feat/dirty': has uncommitted changes (use --force to update anyway)\nwarning:  * ⊘ diverged feat/both\nerror: Failed to update 'feat/gone': Failed: Git pull failed: Your configuration specifies to merge with the ref 'refs/heads/feat/gone'\nfrom the remote, but no such ref was fetched.\n\nerror: 1 worktree updated, 1 worktree failed\nError: 1 worktree(s) failed to update\n",
+  });
+  assert.equal(sync.sum, "Pruned 1 branch, removed 1 worktree. 1 worktree updated, 1 worktree failed");
+  assert.deepEqual(sync.lines.map((l) => [l.state, l.text]), [
+    ["pass", "feat/merged: removed"], ["pass", "main: updated"],
+    ["skip", "feat/gone: remote branch is gone but the local branch is not merged into main"], ["skip", "feat/dirty: has uncommitted changes"],
+    ["skip", "feat/both: not updated, it has commits that GitHub doesn't"],
+  ]);
+  // daft 1.28 says "updated" of a branch that has diverged, which it left alone.
+  assert.deepEqual(daftSays({ stdout: " * [updated] feat/safe\nNothing to update\n" }), { sum: "Nothing to update", lines: [{ state: "skip", text: "feat/safe: not updated, it has commits that GitHub doesn't" }] });
+  assert.deepEqual(daftSays({ code: 1, stderr: "error: Failed to update 'a': Failed: Git pull failed: Your configuration specifies to merge with the ref 'refs/heads/a'\nfrom the remote, but no such ref was fetched.\n\nerror: 1 worktree failed\nError: 1 worktree(s) failed to update\n" }).lines, [{ state: "skip", text: "a: no longer on GitHub" }]);
+  assert.deepEqual(daftSays({ code: 1, stderr: "error: cannot delete 'feat/x': has uncommitted changes in worktree (use -D to force)\nError: Aborting: 1 of 1 branch failed validation. No branches were deleted.\n" }).lines, [{ state: "fail", text: "cannot delete 'feat/x': has uncommitted changes in worktree" }]);
+  assert.deepEqual(daftSays({ code: 1, stderr: "Error: git fetch failed\n\nCaused by:\n    Git fetch failed: fatal: unable to access\n" }).lines, [{ state: "fail", text: "git fetch failed: unable to access" }]);
+  assert.deepEqual(daftSays({ stdout: "Cloned into 'app'\n", stderr: "Untrusted repo — 1 daft.yml hook not run: post-clone\n   To run them, trust this repo:       daft hooks trust\n" }).lines, [{ state: "skip", text: "Untrusted repo — 1 daft.yml hook not run: post-clone. If you trust it, run daft hooks trust in it." }]);
+  assert.deepEqual(daftSays({}), { sum: null, lines: [] });
+  assert.equal(daftSays({ code: 2 }).lines[0].state, "fail");
+});
+
+test("a throwaway worktree has its facts, though it's on no branch", () => {
+  const [tree] = worktrees("worktree /code/app/main-fork\nHEAD 1\ndetached", [{ kind: "worktree", name: "main-fork", is_sandbox: true, staged: 1 }]);
+  assert.equal(tree.branch, null);
+  assert.equal(tree.facts.staged, 1);
 });
